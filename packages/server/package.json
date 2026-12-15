@@ -1,0 +1,24 @@
+{
+  "name": "@ipl-mock-auction/server",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:local": "npx tsx src/dev-server.ts",
+    "build": "tsc --noEmit",
+    "build:node": "tsc -p tsconfig.node.json",
+    "start": "node dist-node/dev-server.js",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@ipl-mock-auction/shared": "workspace:*",
+    "dotenv": "^18.0.7",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240405.0",
+    "@types/node": "^20.12.7",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.4.5"
+  }
+}

@@ -1,0 +1,1099 @@
+.pitchContainer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  color: var(--text-primary);
+  overflow-y: auto;
+  overflow-x: hidden;
+  background:
+    radial-gradient(ellipse at 35% 15%, rgba(16, 185, 129, 0.14), transparent 55%),
+    radial-gradient(ellipse at 80% 80%, rgba(0, 229, 255, 0.08), transparent 50%),
+    linear-gradient(180deg, rgba(4, 7, 15, 0.84) 0%, rgba(8, 16, 31, 0.92) 100%),
+    var(--bg-stadium);
+}
+
+.scrim {
+  display: none;
+}
+
+.content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 12px 18px 16px;
+  gap: 12px;
+}
+
+/* ================= TOP HEADER & TEAM SELECTOR ================= */
+
+.topBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.topHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tier-2);
+  border: 1px solid var(--border-medium);
+  color: var(--text-primary);
+  font: 700 13px / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: var(--shadow-elevation-1);
+  transition: transform 0.15s var(--ease-press), border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.backBtn:hover {
+  border-color: var(--border-cyan);
+  background: var(--surface-card-hover);
+  transform: translateY(-1px);
+}
+
+.backBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.mobileTitleCompact {
+  display: none;
+}
+
+.teamSelectorBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+  overflow-x: auto;
+  padding: 3px 2px;
+  scrollbar-width: none;
+}
+
+.teamSelectorBar::-webkit-scrollbar {
+  display: none;
+}
+
+.teamChip {
+  --chip-color: var(--gold-trophy);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(11, 20, 38, 0.85);
+  border: 1px solid rgba(226, 232, 240, 0.14);
+  color: var(--text-secondary);
+  font: 700 13px / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.14s var(--ease-press), border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+}
+
+.teamChip:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--chip-color) 65%, white 20%);
+  background: rgba(20, 35, 62, 0.94);
+  transform: translateY(-1px);
+}
+
+.teamChip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.teamChipSelected {
+  color: #ffffff;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--chip-color) 28%, rgba(17, 30, 54, 0.96)) 0%, rgba(11, 20, 38, 0.96) 100%);
+  border-color: var(--chip-color);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 0 1px color-mix(in srgb, var(--chip-color) 45%, transparent),
+    0 6px 18px color-mix(in srgb, var(--chip-color) 32%, transparent);
+}
+
+.teamChipSwatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background-color: var(--chip-color);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--chip-color) 70%, transparent);
+  flex-shrink: 0;
+}
+
+.teamChipCode {
+  font-weight: 800;
+}
+
+.myTeamStar {
+  color: var(--gold-bright);
+  display: inline-flex;
+  align-items: center;
+}
+
+.teamCountTag {
+  font: 700 11px / 1 var(--font-body);
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(4, 7, 15, 0.65);
+  color: var(--text-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.teamChipSelected .teamCountTag {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--chip-color) 35%, rgba(4, 7, 15, 0.8));
+  border-color: color-mix(in srgb, var(--chip-color) 55%, transparent);
+}
+
+/* ================= MOBILE STRIP & TABS (HIDDEN ON DESKTOP) ================= */
+
+.mobileTelemetryStrip {
+  display: none;
+}
+
+.mobilePositionTabs {
+  display: none;
+}
+
+/* ================= MAIN ARENA (~70% PITCH LEFT / ~30% SIDEBAR RIGHT) ================= */
+
+.arenaLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(300px, 3fr);
+  gap: 16px;
+  flex: 1 0 auto;
+  align-items: stretch;
+}
+
+.pitchCanvas {
+  position: relative;
+  min-height: 100%;
+  height: auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 18px 44px rgba(0, 0, 0, 0.62);
+  background-color: #071e12;
+  background-image: url('/assets/backgrounds/bg-pitch-oval-topdown.webp');
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pitchBackdropOverlay {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(4, 24, 14, 0.08) 0%, rgba(4, 12, 18, 0.36) 72%, rgba(4, 7, 15, 0.64) 100%),
+    linear-gradient(180deg, rgba(4, 7, 15, 0.32) 0%, rgba(4, 7, 15, 0.1) 50%, rgba(4, 7, 15, 0.36) 100%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.pitchCreaseGlow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240px;
+  height: 76%;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(212, 175, 55, 0.14) 0%, transparent 72%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Empty State on Live Pitch */
+.emptyStateOnPitch {
+  position: relative;
+  z-index: 2;
+  margin: auto;
+  max-width: 460px;
+  padding: 30px 28px;
+  text-align: center;
+  border-radius: var(--radius-md);
+  background: rgba(8, 16, 31, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-gold);
+  box-shadow: var(--shadow-elevation-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.emptyIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(212, 175, 55, 0.14);
+  border: 1px solid rgba(212, 175, 55, 0.36);
+  color: var(--gold-bright);
+}
+
+.emptyHeading {
+  margin: 0;
+  font: 800 22px / 1.15 var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.emptyText {
+  margin: 0;
+  font: 500 13px / 1.45 var(--font-body);
+  color: var(--text-secondary);
+}
+
+.emptyActionBtn {
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 0 22px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: var(--gold-gradient);
+  color: #160f02;
+  font: 800 14px / 1 var(--font-display);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: var(--shadow-gold-glow);
+  transition: transform 0.14s var(--ease-press), filter 0.14s ease;
+}
+
+.emptyActionBtn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.emptyActionBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ================= PITCH ZONES (GROUPED CENTERED ~32PX GAP, NO OUTER BOXES) ================= */
+
+.pitchZonesStack {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 32px;
+  flex: 1;
+  padding: 24px 18px;
+}
+
+.pitchZone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.pitchZoneMobileActive {
+  display: flex;
+}
+
+.zoneHeader {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  background: rgba(4, 10, 18, 0.78);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.zoneTitle {
+  margin: 0;
+  font: 800 12.5px / 1.1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.zoneCount {
+  font: 700 11px / 1 var(--font-body);
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #d1fae5;
+}
+
+.tokensWrap {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* Signed Player Token (Bigger Cards & Bigger Jerseys) */
+.playerToken {
+  --team-accent: var(--gold-trophy);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: clamp(202px, 23%, 236px);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(165deg, rgba(16, 29, 52, 0.94) 0%, rgba(8, 16, 31, 0.97) 100%);
+  border: 1px solid color-mix(in srgb, var(--team-accent) 55%, rgba(255, 255, 255, 0.18));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 8px 18px rgba(0, 0, 0, 0.55);
+  transition: transform 0.16s var(--ease-out-expo), border-color 0.16s ease;
+}
+
+.playerToken:hover {
+  transform: translateY(-2px);
+  border-color: var(--team-accent);
+}
+
+/* Faded Ghost Slot Token */
+.ghostToken {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: clamp(202px, 23%, 236px);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(8, 16, 31, 0.52);
+  border: 1px dashed rgba(203, 213, 225, 0.34);
+  opacity: 0.78;
+}
+
+.tokenTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tokenSlotTag {
+  font: 700 11px / 1 var(--font-display);
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.tokenTopRight {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tokenOverseasTag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: rgba(0, 229, 255, 0.16);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  color: var(--text-cyan);
+}
+
+.tokenOvrBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(212, 175, 55, 0.18);
+  border: 1px solid rgba(212, 175, 55, 0.5);
+  color: var(--gold-bright);
+  font: 800 13px / 1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.ghostStatusTag {
+  font: 700 9.5px / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.tokenBodyRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tokenJerseyWrap {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.tokenJerseyImg {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+}
+
+.ghostJerseyImg {
+  width: 50px;
+  height: 50px;
+  opacity: 0.72;
+}
+
+.tokenInfoCol {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+
+.tokenName {
+  font: 700 14.5px / 1.15 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tokenMetaLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tokenRolePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: 600 11px / 1 var(--font-body);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tokenCountryTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 700 10.5px / 1 var(--font-display);
+  letter-spacing: 0.04em;
+  color: var(--text-cyan);
+  flex-shrink: 0;
+}
+
+.tokenPrice {
+  font: 800 13.5px / 1.05 var(--font-display);
+  letter-spacing: 0.03em;
+  color: var(--turf-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.ghostRoleNeeded {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  font: 700 12px / 1.15 var(--font-display);
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.ghostSubLabel {
+  font: 500 10.5px / 1.15 var(--font-body);
+  color: var(--text-muted);
+}
+
+/* ================= RIGHT SIDE PANEL (~30%, TOP & BOTTOM MATCHED TO PITCH) ================= */
+
+.franchiseSidebar {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-medium);
+  background: linear-gradient(180deg, rgba(11, 20, 38, 0.94) 0%, rgba(6, 12, 24, 0.97) 100%);
+  box-shadow: var(--shadow-panel-bevel);
+  padding: 14px;
+}
+
+.sidebarInner {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  max-height: calc(100dvh - 120px);
+}
+
+.sidebarFranchiseCard {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: rgba(16, 29, 52, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-width: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebarBadgeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sidebarCrestBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 11px;
+  border-radius: var(--radius-xs);
+  font: 900 12px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+}
+
+.sidebarRoomPill {
+  font: 700 10px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(4, 7, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-cyan);
+}
+
+.sidebarOwnerPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 700 10px / 1 var(--font-display);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(212, 175, 55, 0.16);
+  border: 1px solid var(--border-gold);
+  color: var(--gold-bright);
+}
+
+.sidebarTeamTitle {
+  margin: 4px 0 0;
+  font: 800 26px / 1.05 var(--font-display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.sidebarSubline {
+  margin: 0;
+  font: 500 12px / 1.35 var(--font-body);
+  color: var(--text-secondary);
+}
+
+/* Purse Meter Card */
+.sidebarPurseCard {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: rgba(8, 16, 31, 0.88);
+  border: 1px solid var(--border-medium);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.purseHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.purseCardLabel {
+  font: 700 11px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.pursePctBadge {
+  font: 700 11px / 1 var(--font-display);
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--turf-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.purseBigValue {
+  font: 800 34px / 1 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.purseMeterTrack {
+  position: relative;
+  width: 100%;
+  height: 11px;
+  border-radius: var(--radius-full);
+  background: rgba(4, 7, 15, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.purseMeterFill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--turf-emerald) 0%, var(--gold-bright) 100%);
+  transition: transform 0.28s var(--ease-out-expo);
+}
+
+.purseSubFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 12px / 1.2 var(--font-body);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Metrics 2x2 Grid */
+.sidebarMetricsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+}
+
+.sidebarMetricTile {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(8, 16, 31, 0.82);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.metricTileLabel {
+  font: 700 10.5px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.metricTileValue {
+  font: 800 24px / 1.05 var(--font-display);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricTileDenom {
+  font: 600 14px / 1 var(--font-display);
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+
+/* Unit Breakdown Card */
+.sidebarBreakdownCard {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: rgba(8, 16, 31, 0.82);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.breakdownHeader {
+  font: 700 11px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.breakdownRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: rgba(4, 7, 15, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.breakdownLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 12.5px / 1.2 var(--font-body);
+  color: var(--text-secondary);
+}
+
+.breakdownVal {
+  font: 800 14px / 1 var(--font-display);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ================= COMPACT LAPTOP TUNING (1366x768) ================= */
+
+@media (max-height: 820px) and (min-width: 861px) {
+  .content {
+    padding: 8px 14px 12px;
+    gap: 8px;
+  }
+
+  .teamChip {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .pitchZonesStack {
+    gap: 28px;
+    padding: 16px 14px;
+  }
+
+  .tokensWrap {
+    gap: 8px;
+  }
+
+  .playerToken,
+  .ghostToken {
+    padding: 8px 10px;
+    gap: 5px;
+    width: clamp(190px, 22.5%, 222px);
+  }
+
+  .tokenJerseyWrap,
+  .tokenJerseyImg {
+    width: 48px;
+    height: 48px;
+  }
+
+  .ghostJerseyImg {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tokenName {
+    font-size: 13.5px;
+  }
+
+  .franchiseSidebar {
+    padding: 10px;
+  }
+
+  .sidebarInner {
+    gap: 7px;
+    max-height: calc(100dvh - 132px);
+    overflow-y: auto;
+  }
+
+  .sidebarFranchiseCard,
+  .sidebarPurseCard {
+    padding: 10px 12px;
+    gap: 5px;
+  }
+
+  .sidebarTeamTitle {
+    font-size: 21px;
+  }
+
+  .purseBigValue {
+    font-size: 26px;
+  }
+
+  .sidebarMetricsGrid {
+    gap: 7px;
+  }
+
+  .sidebarMetricTile {
+    padding: 7px 10px;
+    gap: 4px;
+  }
+
+  .metricTileValue {
+    font-size: 19px;
+  }
+
+  .sidebarBreakdownCard {
+    padding: 9px 11px;
+    gap: 5px;
+  }
+
+  .breakdownRow {
+    padding: 5px 8px;
+  }
+}
+
+/* ================= MOBILE VIEWPORT (<= 860px) ================= */
+
+@media (max-width: 860px) {
+  .content {
+    padding: 8px 10px 12px;
+    gap: 8px;
+  }
+
+  .topBar {
+    gap: 8px;
+  }
+
+  .topHeaderLeft {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .backBtn {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 12.5px;
+  }
+
+  .mobileTitleCompact {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 10px;
+    min-height: 32px;
+    border-radius: var(--radius-xs);
+    background: rgba(11, 20, 38, 0.88);
+    border: 1px solid var(--border-medium);
+    font: 800 13px / 1 var(--font-display);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gold-bright);
+  }
+
+  .teamSelectorBar {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .teamChip {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+
+  .mobileTelemetryStrip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-tier-2);
+    border: 1px solid var(--border-medium);
+    flex-shrink: 0;
+  }
+
+  .mobilePurseGroup,
+  .mobileTelStat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .mobilePurseGroup {
+    align-items: flex-start;
+  }
+
+  .mobileTelLabel {
+    font: 700 9.5px / 1 var(--font-display);
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+  }
+
+  .mobileTelVal {
+    font: 800 14px / 1.1 var(--font-display);
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mobilePurseGroup .mobileTelVal {
+    color: var(--gold-bright);
+  }
+
+  .mobileTelDiv {
+    width: 1px;
+    height: 24px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .mobilePositionTabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mobilePosBtn {
+    min-height: 44px;
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    background: rgba(11, 20, 38, 0.88);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font: 700 11.5px / 1.1 var(--font-display);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+
+  .mobilePosBtn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .mobilePosBtnActive {
+    background: rgba(0, 229, 255, 0.16);
+    border-color: var(--border-cyan);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  .franchiseSidebar {
+    display: none;
+  }
+
+  .arenaLayout {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+  }
+
+  .pitchCanvas {
+    flex: 1 0 auto;
+    min-height: 420px;
+  }
+
+  .pitchZonesStack {
+    padding: 14px 10px;
+    justify-content: flex-start;
+    gap: 16px;
+  }
+
+  .pitchZone {
+    display: none;
+    width: 100%;
+  }
+
+  .pitchZoneMobileActive {
+    display: flex;
+  }
+
+  .tokensWrap {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .playerToken,
+  .ghostToken {
+    width: 100%;
+    padding: 10px 12px;
+    gap: 6px;
+  }
+
+  .tokenJerseyWrap,
+  .tokenJerseyImg {
+    width: 56px;
+    height: 56px;
+  }
+
+  .ghostJerseyImg {
+    width: 48px;
+    height: 48px;
+  }
+
+  .tokenName {
+    font-size: 15px;
+  }
+
+  .tokenRolePill {
+    font-size: 12px;
+  }
+
+  .tokenPrice {
+    font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backBtn,
+  .teamChip,
+  .emptyActionBtn,
+  .playerToken,
+  .purseMeterFill,
+  .mobilePosBtn {
+    transition: none;
+  }
+}

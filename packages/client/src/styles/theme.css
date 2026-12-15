@@ -1,0 +1,93 @@
+:root {
+  /* ==========================================================
+     BIDXI DESIGN SYSTEM TOKENS — STADIUM FLOODLIGHT NIGHT
+     ========================================================== */
+
+  /* Layered Surface Hierarchy (Depth & Materiality) */
+  --bg-void: #04070f;
+  --bg-stadium: #08101f;
+  --surface-tier-1: rgba(11, 20, 38, 0.9);
+  --surface-tier-2: rgba(17, 30, 54, 0.94);
+  --surface-inset: rgba(4, 7, 15, 0.78);
+  --surface-panel: var(--surface-tier-1);
+  --surface-card: #12213b;
+  --surface-card-hover: #192d4f;
+  --surface-overlay: rgba(4, 7, 15, 0.82);
+
+  /* Specular Top-Edge & Structural Framing */
+  --border-subtle: rgba(226, 232, 240, 0.1);
+  --border-medium: rgba(226, 232, 240, 0.2);
+  --border-specular: rgba(255, 255, 255, 0.14);
+  --border-gold: rgba(212, 175, 55, 0.42);
+  --border-cyan: rgba(0, 229, 255, 0.4);
+  --border-danger: rgba(239, 68, 68, 0.48);
+
+  /* Trophy Gold (Wealth, Marquee, Primary Action) */
+  --gold-trophy: #d4af37;
+  --gold-bright: #f5c84b;
+  --gold-shadow: #8c6d1f;
+  --gold-gradient: linear-gradient(160deg, #fce28b 0%, #e0b338 52%, #a87b16 100%);
+
+  /* Turf & Outfield Green */
+  --turf-deep: #0b2216;
+  --turf-bright: #10b981;
+  --turf-emerald: #059669;
+
+  /* Broadcast Live Accents & Alerts */
+  --cyan-electric: #00e5ff;
+  --cyan-glow: rgba(0, 229, 255, 0.24);
+  --red-hammer: #ef4444;
+  --red-pulse: rgba(239, 68, 68, 0.35);
+
+  /* Typography Ink */
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8496ad;
+  --text-gold: #f5c84b;
+  --text-cyan: #22e6ff;
+
+  /* Focus Ring */
+  --focus-ring: 0 0 0 2px var(--bg-void), 0 0 0 4px var(--cyan-electric);
+
+  /* Locally Bundled Font Families */
+  --font-display: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Barlow', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Typography Scale Tokens */
+  --type-display-hero: 800 clamp(32px, 5vw, 54px) / 1.0 var(--font-display);
+  --type-timer: 800 clamp(28px, 3.8vw, 44px) / 0.95 var(--font-display);
+  --type-heading-1: 700 clamp(20px, 2.8vw, 28px) / 1.12 var(--font-display);
+  --type-heading-2: 700 clamp(16px, 2vw, 20px) / 1.2 var(--font-display);
+  --type-heading-3: 600 clamp(13px, 1.6vw, 16px) / 1.25 var(--font-display);
+  --type-body: 500 14px / 1.5 var(--font-body);
+  --type-body-sm: 500 12px / 1.4 var(--font-body);
+  --type-stats-val: 700 clamp(11px, 1.3vw, 14px) / 1.1 var(--font-display);
+  --type-stats-label: 600 clamp(9px, 0.9vw, 10px) / 1.0 var(--font-body);
+  --type-badge: 700 clamp(9px, 1vw, 11px) / 1.2 var(--font-display);
+
+  /* Spacing Scale */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Motion Timing */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-press: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Shadows */
+  --shadow-elevation-1: 0 6px 18px rgba(0, 0, 0, 0.48);
+  --shadow-elevation-2: 0 14px 36px rgba(0, 0, 0, 0.65);
+  --shadow-panel-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 12px 30px rgba(0, 0, 0, 0.52);
+  --shadow-gold-glow: 0 8px 24px rgba(212, 175, 55, 0.32);
+  --shadow-cyan-glow: 0 8px 20px rgba(0, 229, 255, 0.24);
+}

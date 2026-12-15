@@ -1,0 +1,904 @@
+.cardWrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0 auto;
+  container-type: size;
+  container-name: cardwrapper;
+}
+
+/* View Mode Switcher Micro-Pill */
+.modeSwitcherPill {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(8, 14, 28, 0.78);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 2px 4px;
+  z-index: 25;
+  backdrop-filter: blur(8px);
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .modeSwitcherPill:hover {
+    opacity: 1;
+  }
+}
+
+.modeSwitcherBtn {
+  background: transparent;
+  border: none;
+  font-family: var(--font-display);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.modeSwitcherBtnActive {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--gold-bright);
+}
+
+/* =========================================================================
+   1. FULL PORTRAIT HERO CARD (3:4 ASPECT RATIO, ~55-60% DESKTOP HEIGHT)
+   ========================================================================= */
+
+.fullCardView {
+  display: block;
+  position: relative;
+  container-type: inline-size;
+  container-name: playercard;
+
+  aspect-ratio: 3 / 4;
+  height: 100%;
+  max-height: min(60vh, 648px, calc(100cqh - 4px), calc(100cqw * 4 / 3));
+  width: auto;
+  max-width: min(486px, 90vw, 100%, calc(100cqh * 3 / 4));
+
+  --c-unit: 1cqi;
+
+  /* Proportional Typography */
+  --text-stat-label: calc(2.55 * var(--c-unit));
+  --text-meta: calc(3.2 * var(--c-unit));
+  --text-badge: calc(3.25 * var(--c-unit));
+  --text-stat-val: calc(4.15 * var(--c-unit));
+  --text-name: calc(6.0 * var(--c-unit));
+  --text-rating: calc(7.4 * var(--c-unit));
+  --text-stamp-title: calc(10.5 * var(--c-unit));
+
+  /* Proportional Spacing & Radii */
+  --space-hairline: calc(0.35 * var(--c-unit));
+  --space-xxs: calc(0.6 * var(--c-unit));
+  --space-xs: calc(1.0 * var(--c-unit));
+  --space-sm: calc(1.5 * var(--c-unit));
+  --space-md: calc(2.4 * var(--c-unit));
+  --space-lg: calc(3.4 * var(--c-unit));
+
+  --radius-card: calc(3.6 * var(--c-unit));
+  --radius-badge: calc(1.2 * var(--c-unit));
+  --radius-grid: calc(1.8 * var(--c-unit));
+
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: linear-gradient(155deg, #273652 0%, #0d1629 35%, #050a14 100%);
+  padding: calc(0.95 * var(--c-unit));
+  border: calc(0.45 * var(--c-unit)) solid rgba(255, 255, 255, 0.22);
+  margin: 0 auto;
+  z-index: 2;
+}
+
+.metallicBezel {
+  position: absolute;
+  inset: calc(0.8 * var(--c-unit));
+  border-radius: calc(2.9 * var(--c-unit));
+  border: calc(0.45 * var(--c-unit)) solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 0 -1px 0 rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  z-index: 7;
+}
+
+.urgentRimPulse {
+  position: absolute;
+  inset: calc(0.4 * var(--c-unit));
+  border-radius: calc(3.2 * var(--c-unit));
+  border: calc(0.85 * var(--c-unit)) solid #ef4444;
+  box-shadow: inset 0 0 24px rgba(239, 68, 68, 0.45);
+  pointer-events: none;
+  z-index: 8;
+  animation: cardUrgentRim 1.4s ease-in-out infinite;
+}
+
+@keyframes cardUrgentRim {
+  0%, 100% { opacity: 0.28; }
+  50% { opacity: 0.95; }
+}
+
+/* Tier Frame Accents (Metallic Borders) */
+.tierMarquee {
+  background: linear-gradient(145deg, #fce28b 0%, #b88a1e 32%, #231b0a 65%, #d4af37 100%);
+  border-color: #fde69a;
+}
+
+.tier1 {
+  background: linear-gradient(145deg, #93c5fd 0%, #2b548a 35%, #0c172b 70%, #38bdf8 100%);
+  border-color: rgba(125, 211, 252, 0.55);
+}
+
+.tier2 {
+  background: linear-gradient(145deg, #94a3b8 0%, #334155 38%, #0d1628 75%, #64748b 100%);
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+/* Marquee Corner Brackets */
+.marqueeCornerFrame {
+  position: absolute;
+  inset: calc(1.8 * var(--c-unit));
+  border-radius: calc(2.4 * var(--c-unit));
+  border: var(--space-hairline) solid rgba(245, 200, 75, 0.26);
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* Country Jersey Backdrop & Stage Beam */
+.jerseyBackdrop {
+  position: absolute;
+  inset: calc(0.8 * var(--c-unit));
+  border-radius: calc(2.9 * var(--c-unit));
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8.5%;
+  pointer-events: none;
+}
+
+.cardFloodlightBeam {
+  position: absolute;
+  top: -8%;
+  left: 50%;
+  width: 86%;
+  height: 76%;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
+}
+
+.jerseyImage {
+  position: relative;
+  z-index: 2;
+  width: 82%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  filter: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.82));
+}
+
+/* Atmospheric Scrims */
+.topScrim {
+  position: absolute;
+  top: calc(0.8 * var(--c-unit));
+  left: calc(0.8 * var(--c-unit));
+  right: calc(0.8 * var(--c-unit));
+  height: 18%;
+  border-radius: calc(2.9 * var(--c-unit)) calc(2.9 * var(--c-unit)) 0 0;
+  background: linear-gradient(to bottom, rgba(4, 7, 15, 0.78) 0%, rgba(4, 7, 15, 0) 100%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.bottomScrim {
+  position: absolute;
+  bottom: calc(0.8 * var(--c-unit));
+  left: calc(0.8 * var(--c-unit));
+  right: calc(0.8 * var(--c-unit));
+  height: 41%;
+  border-radius: 0 0 calc(2.9 * var(--c-unit)) calc(2.9 * var(--c-unit));
+  background: linear-gradient(to top, rgba(4, 7, 15, 0.98) 0%, rgba(4, 7, 15, 0.88) 58%, rgba(4, 7, 15, 0) 100%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Card Header Badges */
+.cardHeader {
+  position: absolute;
+  top: var(--space-lg);
+  left: var(--space-lg);
+  right: var(--space-lg);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 10;
+}
+
+.roleGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.setTagBadge {
+  display: flex;
+  align-items: center;
+  padding: var(--space-xxs) var(--space-sm);
+  border-radius: var(--radius-badge);
+  font-family: var(--font-display);
+  font-size: var(--text-badge);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(8, 15, 30, 0.88);
+  border: var(--space-hairline) solid var(--border-gold);
+  color: var(--gold-bright);
+}
+
+.roleBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1.4 * var(--c-unit));
+  padding: var(--space-xxs) var(--space-md);
+  border-radius: var(--radius-badge);
+  font-family: var(--font-display);
+  font-size: var(--text-badge);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  background: rgba(11, 20, 38, 0.92);
+  border: var(--space-hairline) solid var(--border-medium);
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.roleDot {
+  width: calc(1.9 * var(--c-unit));
+  height: calc(1.9 * var(--c-unit));
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ratingBadge {
+  display: flex;
+  align-items: baseline;
+  gap: calc(0.8 * var(--c-unit));
+  padding: calc(1.0 * var(--c-unit)) calc(2.8 * var(--c-unit));
+  border-radius: calc(1.6 * var(--c-unit));
+  background: linear-gradient(155deg, rgba(34, 52, 88, 0.96) 0%, rgba(10, 17, 31, 0.98) 100%);
+  border: calc(0.55 * var(--c-unit)) solid var(--gold-trophy);
+  color: var(--gold-bright);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 6px 16px rgba(0, 0, 0, 0.6);
+}
+
+.ratingValue {
+  font-family: var(--font-display);
+  font-size: var(--text-rating);
+  font-weight: 800;
+  line-height: 0.92;
+}
+
+.ratingUnit {
+  font-family: var(--font-display);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+}
+
+/* Card Footer & Stats Telemetry */
+.cardFooter {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: var(--space-lg);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.countryTag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1.2 * var(--c-unit));
+  font-family: var(--font-display);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.metaIcon {
+  color: var(--text-cyan);
+  flex-shrink: 0;
+}
+
+.basePriceTag {
+  font-family: var(--font-display);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--gold-bright);
+  background: rgba(212, 175, 55, 0.16);
+  padding: var(--space-hairline) var(--space-sm);
+  border-radius: var(--radius-badge);
+  border: var(--space-hairline) solid var(--border-gold);
+  white-space: nowrap;
+}
+
+.playerName {
+  font-family: var(--font-display);
+  font-size: var(--text-name);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  line-height: 1.08;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+  margin: 0;
+  width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.statsTelemetryGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-hairline);
+  background: rgba(8, 14, 28, 0.92);
+  border: var(--space-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-grid);
+  padding: var(--space-xs) var(--space-hairline);
+}
+
+.statItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.statLabel {
+  font-family: var(--font-body);
+  font-size: var(--text-stat-label);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.statValue {
+  font-family: var(--font-display);
+  font-size: var(--text-stat-val);
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.15;
+}
+
+/* SOLD / UNSOLD Stamp Overlays on Full Card */
+.soldOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(4, 7, 15, 0.45) 0%, rgba(4, 7, 15, 0.82) 100%);
+  animation: soldFadeIn 0.14s ease-out forwards;
+}
+
+@keyframes soldFadeIn {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
+}
+
+.soldShockwave {
+  position: absolute;
+  width: calc(40 * var(--c-unit));
+  height: calc(40 * var(--c-unit));
+  border-radius: 50%;
+  border: calc(1.0 * var(--c-unit)) solid #f59e0b;
+  pointer-events: none;
+  animation: shockwaveExpand 0.65s var(--ease-out-expo) forwards;
+}
+
+@keyframes shockwaveExpand {
+  0% { transform: scale(0.25); opacity: 0.95; }
+  100% { transform: scale(2.7); opacity: 0; }
+}
+
+.soldStamp {
+  position: relative;
+  background: linear-gradient(155deg, #161f33 0%, #0b1222 65%, #04070f 100%);
+  border: calc(1.2 * var(--c-unit)) solid #f5c84b;
+  border-radius: var(--radius-card);
+  padding: calc(1.2 * var(--c-unit));
+  transform: rotate(-11deg);
+  animation: soldStampSlam 0.38s var(--ease-out-expo) forwards;
+  max-width: 86%;
+}
+
+@keyframes soldStampSlam {
+  0% { transform: scale(1.6) rotate(-18deg) translateY(-18px); opacity: 0.85; }
+  70% { transform: scale(0.96) rotate(-10deg) translateY(0); opacity: 1; }
+  100% { transform: scale(1) rotate(-11deg); opacity: 1; }
+}
+
+.soldStampInner {
+  border: calc(0.5 * var(--c-unit)) dashed rgba(245, 200, 75, 0.6);
+  border-radius: calc(2.4 * var(--c-unit));
+  padding: calc(2.5 * var(--c-unit)) calc(4.8 * var(--c-unit));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(1.4 * var(--c-unit));
+}
+
+.soldStampHeader {
+  display: flex;
+  align-items: center;
+  gap: calc(1.6 * var(--c-unit));
+}
+
+.soldGavelSvg {
+  width: calc(6.5 * var(--c-unit));
+  height: calc(6.5 * var(--c-unit));
+}
+
+.soldStampTitle {
+  font-family: var(--font-display);
+  font-size: var(--text-stamp-title);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  line-height: 1;
+}
+
+.soldStampFooter {
+  display: flex;
+  align-items: center;
+  gap: calc(1.6 * var(--c-unit));
+  white-space: nowrap;
+}
+
+.soldFranchiseTag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1.0 * var(--c-unit));
+  border: var(--space-hairline) solid currentColor;
+  border-radius: var(--radius-badge);
+  padding: calc(0.4 * var(--c-unit)) calc(2.0 * var(--c-unit));
+  font-family: var(--font-display);
+  font-size: var(--text-meta);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.soldTeamDot {
+  width: calc(1.8 * var(--c-unit));
+  height: calc(1.8 * var(--c-unit));
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.soldPriceTag {
+  font-family: var(--font-display);
+  font-size: var(--text-meta);
+  font-weight: 800;
+  color: var(--gold-bright);
+  background: rgba(212, 175, 55, 0.16);
+  border: var(--space-hairline) solid var(--border-gold);
+  border-radius: var(--radius-badge);
+  padding: calc(0.4 * var(--c-unit)) calc(2.0 * var(--c-unit));
+}
+
+.unsoldOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(4, 7, 15, 0.5) 0%, rgba(4, 7, 15, 0.85) 100%);
+  animation: unsoldFadeIn 0.22s ease-out forwards;
+}
+
+@keyframes unsoldFadeIn {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
+}
+
+.unsoldStamp {
+  position: relative;
+  background: linear-gradient(155deg, #211417 0%, #14090b 65%, #080405 100%);
+  border: calc(1.2 * var(--c-unit)) solid #ef4444;
+  border-radius: var(--radius-card);
+  padding: calc(1.2 * var(--c-unit));
+  transform: rotate(9deg);
+  animation: unsoldStampSlam 0.36s var(--ease-out-expo) forwards;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.92), 0 0 28px rgba(239, 68, 68, 0.35);
+  max-width: 86%;
+}
+
+@keyframes unsoldStampSlam {
+  0% { transform: scale(1.6) rotate(16deg) translateY(-18px); opacity: 0.85; }
+  70% { transform: scale(0.96) rotate(8deg) translateY(0); opacity: 1; }
+  100% { transform: scale(1) rotate(9deg); opacity: 1; }
+}
+
+.unsoldStampInner {
+  border: calc(0.5 * var(--c-unit)) dashed rgba(239, 68, 68, 0.55);
+  border-radius: calc(2.4 * var(--c-unit));
+  padding: calc(2.5 * var(--c-unit)) calc(4.8 * var(--c-unit));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(1.0 * var(--c-unit));
+}
+
+.unsoldStampText {
+  font-family: var(--font-display);
+  font-size: var(--text-stamp-title);
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #ef4444;
+  line-height: 1;
+}
+
+.unsoldSubtext {
+  font-family: var(--font-display);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.72);
+  text-transform: uppercase;
+}
+
+/* =========================================================================
+   2. COMPACT RECTANGULAR TELEMETRY BOX
+   ========================================================================= */
+
+.compactBoxView {
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  max-width: min(440px, 94vw);
+  background: linear-gradient(155deg, rgba(16, 28, 50, 0.96) 0%, rgba(8, 14, 28, 0.98) 100%);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  gap: 7px;
+  box-shadow: var(--shadow-panel-bevel);
+  position: relative;
+  overflow: hidden;
+  margin: 0 auto;
+}
+
+.compactTierMarquee {
+  border: 1.5px solid var(--gold-trophy);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.8), 0 0 16px rgba(212, 175, 55, 0.25);
+}
+
+.compactTier1 {
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.75), 0 0 14px rgba(0, 229, 255, 0.2);
+}
+
+.compactTier2 {
+  border: 1px solid var(--border-medium);
+}
+
+.compactTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compactMetaGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.compactRoleBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(11, 20, 38, 0.92);
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.compactRoleBadge .roleDot {
+  width: 6px;
+  height: 6px;
+}
+
+.compactSetBadge {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+  background: rgba(212, 175, 55, 0.14);
+  border: 1px solid var(--border-gold);
+  border-radius: var(--radius-xs);
+  padding: 2px 6px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.compactCountryTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.compactRightGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compactBasePrice {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--gold-bright);
+  background: rgba(212, 175, 55, 0.12);
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-gold);
+  white-space: nowrap;
+}
+
+.compactRatingBadge {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(11, 20, 38, 0.95);
+  border: 1px solid var(--gold-trophy);
+  color: var(--gold-bright);
+}
+
+.compactRatingValue {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.compactRatingUnit {
+  font-family: var(--font-display);
+  font-size: 9px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.compactNameRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.compactPlayerName {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  margin: 0;
+  line-height: 1.1;
+}
+
+.compactMarqueeTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--gold-bright);
+  letter-spacing: 0.08em;
+}
+
+.compactStatsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+}
+
+.compactStatItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.compactStatLabel {
+  font-family: var(--font-body);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.compactStatValue {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.15;
+}
+
+.compactSoldBanner {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid #f59e0b;
+  border-radius: var(--radius-xs);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: soldFadeIn 0.2s ease-out forwards;
+}
+
+.compactSoldText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.compactUnsoldBanner {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid #ef4444;
+  border-radius: var(--radius-xs);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: unsoldFadeIn 0.2s ease-out forwards;
+}
+
+.compactUnsoldText {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ef4444;
+  text-transform: uppercase;
+}
+
+/* =========================================================================
+   3. AUTOMATIC RESPONSIVE SWITCHING
+   ========================================================================= */
+
+@container cardwrapper (max-height: 235px) {
+  .fullCardView {
+    display: none !important;
+  }
+  .compactBoxView {
+    display: flex !important;
+  }
+}
+
+@container cardwrapper (max-width: 185px) {
+  .fullCardView {
+    display: none !important;
+  }
+  .compactBoxView {
+    display: flex !important;
+  }
+}
+
+@media (max-height: 560px) {
+  .fullCardView {
+    display: none !important;
+  }
+  .compactBoxView {
+    display: flex !important;
+  }
+}
+
+/* Forced View Mode Classes */
+.forceCard .fullCardView {
+  display: block !important;
+}
+.forceCard .compactBoxView {
+  display: none !important;
+}
+.forceCompact .fullCardView {
+  display: none !important;
+}
+.forceCompact .compactBoxView {
+  display: flex !important;
+}
+
+@media (max-width: 860px) {
+  .cardWrapper {
+    padding-top: 48px;
+  }
+  .fullCardView {
+    max-height: min(60vh, 648px, calc(100cqh - 52px), calc(100cqw * 4 / 3));
+  }
+  .modeSwitcherPill {
+    top: 0;
+    right: 6px;
+    padding: 0;
+    gap: 2px;
+  }
+  .modeSwitcherBtn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .urgentRimPulse,
+  .soldOverlay,
+  .soldShockwave,
+  .soldStamp,
+  .unsoldOverlay,
+  .unsoldStamp {
+    animation: none !important;
+  }
+}

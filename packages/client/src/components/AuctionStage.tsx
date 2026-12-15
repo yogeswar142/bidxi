@@ -1,0 +1,1348 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Player, RoomState, buildAuctionLotSequence, AUCTION_SET_MAP } from '@ipl-mock-auction/shared';
+import styles from './AuctionStage.module.css';
+import { PlayerCard } from './PlayerCard';
+import { formatPriceLakhs, IPL_TEAM_COLORS, IPL_TEAM_FULL_NAMES, getReadableTeamTextColor } from '../utils/playerArchetype';
+import { AuthenticatedUser } from '../discord/sdk';
+import { RoomClient } from '../ws/roomClient';
+import { audioManager } from '../utils/audioManager';
+import {
+  IconAlert,
+  IconBalance,
+  IconBat,
+  IconBolt,
+  IconCheck,
+  IconClock,
+  IconClose,
+  IconCrown,
+  IconFlame,
+  IconGavel,
+  IconGloves,
+  IconHistory,
+  IconHome,
+  IconMail,
+  IconNext,
+  IconNextSet,
+  IconPause,
+  IconPlay,
+  IconPrev,
+  IconReset,
+  IconShield,
+  IconSkip,
+  IconSpin,
+  IconStar,
+  IconStop,
+  IconTrophy,
+  IconVote,
+} from './icons/BidIcons';
+
+interface AuctionStageProps {
+  players: Player[];
+  user?: AuthenticatedUser | null;
+  roomClient?: RoomClient | null;
+  roomState?: RoomState | null;
+  onViewSquadPitch?: () => void;
+  onReturnHome?: () => void;
+}
+
+export const AuctionStage: React.FC<AuctionStageProps> = ({
+  players,
+  user,
+  roomClient,
+  roomState,
+  onViewSquadPitch,
+  onReturnHome,
+}) => {
+  const [mobileDrawer, setMobileDrawer] = useState<'NONE' | 'FEED' | 'WAR_ROOM'>('NONE');
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [hostTimerNotice, setHostTimerNotice] = useState<string | null>(null);
+
+  // If live room state is provided, use authoritative server lot; else fallback to solo practice mode
+  const isMultiplayer = Boolean(roomState && roomState.currentLot);
+
+  // Practice Mode Simulation State
+  const [soloIndex, setSoloIndex] = useState(0);
+  const [soloBidLakhs, setSoloBidLakhs] = useState<number | null>(null);
+  const [soloBidderTeam, setSoloBidderTeam] = useState<string | null>(null);
+  const [soloBidderUsername, setSoloBidderUsername] = useState<string | null>(null);
+  const [soloTimer, setSoloTimer] = useState<number>(15);
+  const [soloStatus, setSoloStatus] = useState<'BIDDING' | 'SOLD' | 'UNSOLD'>('BIDDING');
+  const [soloPurseLakhs, setSoloPurseLakhs] = useState<number>(10000); // ₹ 100.00 Cr
+  const [soloSquad, setSoloSquad] = useState<Array<{ player: Player; priceLakhs: number }>>([]);
+  const [soloLogs, setSoloLogs] = useState<
+    Array<{ player: Player; teamCode: string | null; priceLakhs: number; status: 'SOLD' | 'UNSOLD' }>
+  >([]);
+  const [soloPaused, setSoloPaused] = useState<boolean>(false);
+
+  const practiceLots = useMemo(() => {
+    return buildAuctionLotSequence(players, {
+      seed: 'practice-auction-session',
+      isFastMode: true,
+    });
+  }, [players]);
+
+  const currentLot = roomState?.currentLot;
+  const currentPlayer = isMultiplayer && currentLot
+    ? currentLot.player
+    : practiceLots[soloIndex] || players[0];
+
+  const currentBidLakhs = isMultiplayer && currentLot
+    ? currentLot.highestBidLakhs
+    : soloBidLakhs ?? currentPlayer?.auction?.basePriceLakhs ?? 200;
+
+  const highestBidderTeam = isMultiplayer && currentLot
+    ? currentLot.highestBidderTeam
+    : soloBidderTeam;
+
+  const highestBidderUsername = isMultiplayer && currentLot
+    ? currentLot.highestBidderName
+    : soloBidderUsername;
+
+  const highestBidderName = highestBidderTeam
+    ? (highestBidderUsername ? `${highestBidderTeam} (${highestBidderUsername})` : highestBidderTeam)
+    : 'NO BIDS YET';
+
+  const secondsRemaining = isMultiplayer && currentLot
+    ? currentLot.timerRemaining
+    : soloTimer;
+
+  const lotStatus = isMultiplayer && currentLot
+    ? currentLot.status
+    : soloStatus;
+
+  const lotNumber = isMultiplayer && currentLot
+    ? currentLot.lotNumber
+    : soloIndex + 1;
+
+  // Determine user's claimed team
+  const myTeamCode = useMemo(() => {
+    if (!user || !roomState?.teamAssignments) return null;
+    return Object.entries(roomState.teamAssignments).find(([_, uid]) => uid === user.id)?.[0] || null;
+  }, [user, roomState]);
+
+  // Determine user team's roster & purse
+  const myRoster = useMemo(() => {
+    if (!myTeamCode || !roomState?.teamRosters) return null;
+    return roomState.teamRosters[myTeamCode] || null;
+  }, [myTeamCode, roomState]);
+
+  const isHost = useMemo(() => {
+    if (!user || !roomState) return true;
+    return roomState.hostId === user.id || Object.keys(roomState.participants || {}).length <= 1;
+  }, [user, roomState]);
+
+  const isAuctionCompleted = roomState?.phase === 'COMPLETED';
+
+  // Active roster and remaining purse (multiplayer vs solo practice)
+  const activeRosterPlayers = isMultiplayer
+    ? (myRoster?.players || [])
+    : soloSquad;
+
+  const purseRemainingCr = isMultiplayer
+    ? (myRoster ? (myRoster.purseRemainingLakhs / 100).toFixed(2) : '100.00')
+    : (soloPurseLakhs / 100).toFixed(2);
+
+  const isMyBid = Boolean(
+    (isMultiplayer && myTeamCode && highestBidderTeam === myTeamCode) ||
+    (isMultiplayer && user && currentLot?.highestBidderId === user.id) ||
+    (!isMultiplayer && soloBidderTeam && soloBidderTeam === (myTeamCode || 'XI'))
+  );
+
+  // 1. Practice Mode: Automated 1-second countdown interval
+  useEffect(() => {
+    if (isMultiplayer) return;
+    if (soloStatus !== 'BIDDING' || soloPaused) return;
+
+    const interval = setInterval(() => {
+      setSoloTimer((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isMultiplayer, soloStatus, soloPaused, soloIndex]);
+
+  // 2. Practice Mode: Simulated Rival Franchise AI Bids
+  useEffect(() => {
+    if (isMultiplayer) return;
+    if (soloStatus !== 'BIDDING' || soloPaused || !currentPlayer) return;
+
+    const RIVAL_TEAMS = ['MI', 'CSK', 'RCB', 'KKR', 'SRH', 'RR', 'GT', 'LSG', 'DC', 'PK'].filter(
+      (t) => t !== (myTeamCode || 'XI')
+    );
+
+    // Opening bid: If no bids yet, rival bot opens the lot at base price
+    if (soloBidderTeam === null && (soloTimer === 12 || soloTimer === 10)) {
+      const shouldOpen = currentPlayer.auction.overallRating >= 82 || Math.random() < 0.6;
+      if (shouldOpen) {
+        const randomTeam = RIVAL_TEAMS[Math.floor(Math.random() * RIVAL_TEAMS.length)] || 'MI';
+        setSoloBidLakhs(currentPlayer.auction.basePriceLakhs);
+        setSoloBidderTeam(randomTeam);
+        setSoloBidderUsername(`${randomTeam} AI`);
+        audioManager.playClickSound();
+      }
+    }
+
+    // Counter-bid: If user holds the bid and price is below valuation, rival bot challenges
+    const userHoldsBid = soloBidderTeam === (myTeamCode || 'XI');
+    const currentBid = soloBidLakhs ?? currentPlayer.auction.basePriceLakhs;
+    const maxValuation = Math.min(2200, currentPlayer.auction.overallRating * 18);
+
+    if (userHoldsBid && currentBid < maxValuation && soloTimer >= 4 && soloTimer <= 11) {
+      if (Math.random() < 0.42) {
+        const inc = currentBid >= 1000 ? 50 : 25;
+        const nextBid = currentBid + inc;
+        const availableBots = RIVAL_TEAMS.filter((t) => t !== soloBidderTeam);
+        const randomTeam = availableBots[Math.floor(Math.random() * availableBots.length)] || 'CSK';
+        setSoloBidLakhs(nextBid);
+        setSoloBidderTeam(randomTeam);
+        setSoloBidderUsername(`${randomTeam} AI`);
+        setSoloTimer((prev) => Math.max(prev, 8)); // reset clock so user has time to react
+        audioManager.playClickSound();
+      }
+    }
+  }, [isMultiplayer, soloStatus, soloPaused, soloTimer, soloBidderTeam, soloBidLakhs, currentPlayer, myTeamCode]);
+
+  // 3. Practice Mode: Timer expiration & lot resolution
+  useEffect(() => {
+    if (isMultiplayer) return;
+    if (soloStatus !== 'BIDDING' || soloTimer > 0 || !currentPlayer) return;
+
+    if (soloBidLakhs !== null && soloBidderTeam !== null) {
+      // Lot is SOLD
+      setSoloStatus('SOLD');
+      const isUserWinner = soloBidderTeam === (myTeamCode || 'XI');
+      if (isUserWinner) {
+        setSoloPurseLakhs((prev) => Math.max(0, prev - soloBidLakhs));
+        setSoloSquad((prev) => [...prev, { player: currentPlayer, priceLakhs: soloBidLakhs }]);
+      }
+      setSoloLogs((prev) => [
+        ...prev,
+        {
+          player: currentPlayer,
+          teamCode: soloBidderTeam,
+          priceLakhs: soloBidLakhs,
+          status: 'SOLD',
+        },
+      ]);
+    } else {
+      // Lot is UNSOLD
+      setSoloStatus('UNSOLD');
+      setSoloLogs((prev) => [
+        ...prev,
+        {
+          player: currentPlayer,
+          teamCode: null,
+          priceLakhs: 0,
+          status: 'UNSOLD',
+        },
+      ]);
+    }
+  }, [isMultiplayer, soloTimer, soloStatus, soloBidLakhs, soloBidderTeam, currentPlayer, myTeamCode]);
+
+  // 4. Practice Mode: Auto-advance to next lot after SOLD / UNSOLD presentation
+  useEffect(() => {
+    if (isMultiplayer) return;
+    if (soloStatus !== 'SOLD' && soloStatus !== 'UNSOLD') return;
+
+    const advanceTimer = setTimeout(() => {
+      setSoloIndex((prev) => (prev + 1) % practiceLots.length);
+      setSoloBidLakhs(null);
+      setSoloBidderTeam(null);
+      setSoloBidderUsername(null);
+      setSoloTimer(15);
+      setSoloStatus('BIDDING');
+    }, 2700);
+
+    return () => clearTimeout(advanceTimer);
+  }, [isMultiplayer, soloStatus, practiceLots.length]);
+
+  const handlePlaceBid = (incrementLakhs: number) => {
+    const targetBid = currentBidLakhs + incrementLakhs;
+    if (roomClient && isMultiplayer) {
+      roomClient.placeBid(targetBid);
+    } else if (!isMultiplayer) {
+      if (targetBid > soloPurseLakhs) {
+        alert('Insufficient practice purse remaining!');
+        return;
+      }
+      setSoloBidLakhs(targetBid);
+      const team = myTeamCode || 'XI';
+      setSoloBidderTeam(team);
+      setSoloBidderUsername(user?.global_name || user?.username || 'You');
+      setSoloTimer((prev) => Math.max(prev, 8));
+      audioManager.playClickSound();
+    }
+  };
+
+  const handleNextSoloLot = () => {
+    setSoloIndex((prev) => (prev + 1) % practiceLots.length);
+    setSoloBidLakhs(null);
+    setSoloBidderTeam(null);
+    setSoloBidderUsername(null);
+    setSoloTimer(15);
+    setSoloStatus('BIDDING');
+  };
+
+  const handlePrevSoloLot = () => {
+    setSoloIndex((prev) => (prev - 1 + practiceLots.length) % practiceLots.length);
+    setSoloBidLakhs(null);
+    setSoloBidderTeam(null);
+    setSoloBidderUsername(null);
+    setSoloTimer(15);
+    setSoloStatus('BIDDING');
+  };
+
+  const handleNextSoloSet = () => {
+    const currentSet = currentPlayer?.auctionSet || 'M1';
+    const nextIdx = practiceLots.findIndex((p, idx) => idx > soloIndex && (p.auctionSet || 'ACCEL') !== currentSet);
+    if (nextIdx !== -1) {
+      setSoloIndex(nextIdx);
+      setSoloBidLakhs(null);
+      setSoloBidderTeam(null);
+      setSoloBidderUsername(null);
+      setSoloTimer(15);
+      setSoloStatus('BIDDING');
+      audioManager.playClickSound();
+    }
+  };
+
+  const handleResetSolo = () => {
+    setSoloIndex(0);
+    setSoloBidLakhs(null);
+    setSoloBidderTeam(null);
+    setSoloBidderUsername(null);
+    setSoloTimer(15);
+    setSoloStatus('BIDDING');
+    setSoloPurseLakhs(10000);
+    setSoloSquad([]);
+    setSoloLogs([]);
+  };
+
+  // Skip Vote & Solo / Uncontested calculations
+  const skipVotes = useMemo(() => {
+    return currentLot?.skipVotes || [];
+  }, [currentLot?.skipVotes]);
+
+  const hasVotedSkip = Boolean(user?.id && skipVotes.includes(user.id));
+
+  const { requiredSkipVotes, currentSkipCount, isSoloOrUncontested } = useMemo(() => {
+    if (!isMultiplayer) {
+      return { requiredSkipVotes: 1, currentSkipCount: 0, isSoloOrUncontested: true };
+    }
+    const activeClaimed = Object.values(roomState?.participants || {}).filter(
+      (p) => p.connected && p.teamCode
+    );
+    const voterPool = activeClaimed.length > 0
+      ? activeClaimed
+      : Object.values(roomState?.participants || {}).filter((p) => p.connected);
+
+    const isBidActive = Boolean(currentLot?.highestBidderId);
+    const eligibleOtherVoters = isBidActive
+      ? voterPool.filter((p) => p.userId !== currentLot?.highestBidderId)
+      : voterPool;
+
+    return {
+      requiredSkipVotes: Math.max(1, eligibleOtherVoters.length),
+      currentSkipCount: skipVotes.length,
+      isSoloOrUncontested: eligibleOtherVoters.length === 0,
+    };
+  }, [isMultiplayer, roomState?.participants, currentLot?.highestBidderId, skipVotes.length]);
+
+  // Watch for host timer updates
+  useEffect(() => {
+    if (roomState?.config?.bidTimerSeconds) {
+      setHostTimerNotice(`Upcoming lots timer: ${roomState.config.bidTimerSeconds}s`);
+      const t = setTimeout(() => setHostTimerNotice(null), 3500);
+      return () => clearTimeout(t);
+    }
+  }, [roomState?.config?.bidTimerSeconds]);
+
+  // Set definitions and pool progress
+  const currentSetDef = useMemo(() => {
+    const code = currentPlayer?.auctionSet || 'M1';
+    return AUCTION_SET_MAP[code] || null;
+  }, [currentPlayer?.auctionSet]);
+
+  const { lotIndexInSet, totalLotsInSet } = useMemo(() => {
+    // Authoritative server-provided lot index within current set
+    if (isMultiplayer && currentLot?.lotIndexInSet && currentLot?.totalLotsInSet) {
+      return {
+        lotIndexInSet: currentLot.lotIndexInSet,
+        totalLotsInSet: currentLot.totalLotsInSet,
+      };
+    }
+    // Practice mode calculation on practiceLots
+    const setCode = currentPlayer?.auctionSet || 'M1';
+    const playersInSet = practiceLots.filter((p: Player) => (p.auctionSet || 'ACCEL') === setCode);
+    const indexInSet = practiceLots.slice(0, soloIndex + 1).filter((p: Player) => (p.auctionSet || 'ACCEL') === setCode).length;
+    return {
+      lotIndexInSet: Math.max(1, indexInSet),
+      totalLotsInSet: Math.max(1, playersInSet.length),
+    };
+  }, [isMultiplayer, currentLot?.lotIndexInSet, currentLot?.totalLotsInSet, practiceLots, currentPlayer?.auctionSet, soloIndex]);
+
+  const nextSetDef = useMemo(() => {
+    if (isMultiplayer && roomState?.upcomingSets && roomState.upcomingSets.length > 0) {
+      const nextCode = roomState.upcomingSets[0];
+      return AUCTION_SET_MAP[nextCode] || null;
+    }
+    const currentSet = currentPlayer?.auctionSet || 'M1';
+    const nextPlayer = practiceLots.slice(soloIndex + 1).find((p) => (p.auctionSet || 'ACCEL') !== currentSet);
+    if (nextPlayer?.auctionSet) {
+      return AUCTION_SET_MAP[nextPlayer.auctionSet] || null;
+    }
+    return null;
+  }, [isMultiplayer, roomState?.upcomingSets, practiceLots, soloIndex, currentPlayer?.auctionSet]);
+
+  const handleSkipClick = () => {
+    audioManager.playClickSound();
+
+    if (isMultiplayer) {
+      // In multiplayer: if host or single bidder wants instant hammer/skip
+      if (isHost && (isMyBid || hasVotedSkip || isSoloOrUncontested)) {
+        roomClient?.forceSkipLot();
+      } else if (isMyBid && isSoloOrUncontested) {
+        roomClient?.forceSkipLot();
+      } else {
+        if (isMyBid && !isSoloOrUncontested) return;
+        roomClient?.voteSkip();
+      }
+    } else {
+      // Solo Practice Mode
+      if (!highestBidderTeam) {
+        // Skip lot immediately as UNSOLD
+        setSoloStatus('UNSOLD');
+        setSoloLogs((prev) => [
+          { player: currentPlayer, teamCode: null, priceLakhs: currentBidLakhs, status: 'UNSOLD' },
+          ...prev,
+        ]);
+        setTimeout(() => handleNextSoloLot(), 800);
+      } else if (highestBidderTeam !== (myTeamCode || 'XI')) {
+        // Sell immediately to rival AI bot
+        setSoloStatus('SOLD');
+        setSoloLogs((prev) => [
+          { player: currentPlayer, teamCode: highestBidderTeam, priceLakhs: currentBidLakhs, status: 'SOLD' },
+          ...prev,
+        ]);
+        setTimeout(() => handleNextSoloLot(), 1000);
+      } else {
+        // User holds bid: hammer immediately and award!
+        setSoloStatus('SOLD');
+        setSoloPurseLakhs((prev) => Math.max(0, prev - currentBidLakhs));
+        setSoloSquad((prev) => [...prev, { player: currentPlayer, priceLakhs: currentBidLakhs }]);
+        setSoloLogs((prev) => [
+          { player: currentPlayer, teamCode: myTeamCode || 'XI', priceLakhs: currentBidLakhs, status: 'SOLD' },
+          ...prev,
+        ]);
+        setTimeout(() => handleNextSoloLot(), 1000);
+      }
+    }
+  };
+
+  const isSold = lotStatus === 'SOLD';
+  const isUnsold = lotStatus === 'UNSOLD';
+  const isUrgent = secondsRemaining <= 4 && secondsRemaining > 0;
+  const isFinalThree = secondsRemaining <= 3 && secondsRemaining > 0 && !isSold && !isUnsold;
+  const isWarning = secondsRemaining <= 7 && secondsRemaining > 4;
+  const totalTimerSec = isMultiplayer ? (roomState?.config?.bidTimerSeconds || 15) : 15;
+  const timerRatio = Math.max(0, Math.min(1, secondsRemaining / totalTimerSec));
+  const myTeamColor = myTeamCode ? getReadableTeamTextColor(myTeamCode, '#d4af37') : '#d4af37';
+  const leadingTeamColor = highestBidderTeam ? getReadableTeamTextColor(highestBidderTeam, '#00e5ff') : null;
+  const maxPurseCr = roomState?.config?.startingPurseCr ?? 100;
+  const overseasCount = activeRosterPlayers.filter(
+    (p) => p.player.country !== 'India' && p.player.country !== 'IND'
+  ).length;
+  const squadTargetMax = isMultiplayer ? roomState?.config?.maxSquadSize : undefined;
+  const overseasTargetMax = isMultiplayer ? roomState?.config?.maxOverseas : undefined;
+
+  if (!currentPlayer) {
+    return <div className={styles.stageContainer}>No players found in auction pool.</div>;
+  }
+
+  // Render content of the Team Roster HUD
+  const renderTeamHUD = () => (
+    <div className={styles.warRoomSummary}>
+      <div className={styles.teamBadgeBox}>
+        <div
+          className={styles.teamLogoCircle}
+          style={{
+            borderColor: myTeamColor,
+            background: `linear-gradient(155deg, ${myTeamColor}33 0%, rgba(11, 20, 38, 0.95) 100%)`,
+            color: myTeamCode ? '#ffffff' : 'var(--gold-bright)',
+          }}
+        >
+          {myTeamCode || 'XI'}
+        </div>
+        <div className={styles.teamIdentityText}>
+          <div className={styles.teamName}>{myTeamCode ? `${myTeamCode} FRANCHISE` : 'YOUR SQUAD'}</div>
+          <div className={styles.teamRole}>{user?.global_name || user?.username || 'Team Manager'}</div>
+        </div>
+      </div>
+
+      <div className={styles.purseProgressBox}>
+        <div className={styles.purseHeader}>
+          <span>PURSE REMAINING</span>
+          <span className="tabular-nums">
+            {Math.round(Math.max(0, Math.min(100, (parseFloat(purseRemainingCr) / maxPurseCr) * 100)))}% · OF ₹{maxPurseCr} CR
+          </span>
+        </div>
+        <div className={`${styles.purseAmount} tabular-nums`}>₹ {purseRemainingCr} Cr</div>
+        <div className={styles.progressBar}>
+          <div
+            className={styles.progressFill}
+            style={{
+              transform: `scaleX(${Math.max(0, Math.min(1, parseFloat(purseRemainingCr) / maxPurseCr))})`,
+            }}
+          />
+        </div>
+      </div>
+
+      {squadTargetMax != null && (
+        <div className={styles.squadSlotsCard}>
+          <div className={styles.squadSlotsHeader}>
+            <span>SQUAD SLOTS</span>
+            <span className={`${styles.squadSlotsCount} tabular-nums`}>
+              {activeRosterPlayers.length} / {squadTargetMax}
+            </span>
+          </div>
+          <div className={styles.squadSlotsPips} aria-hidden="true">
+            {Array.from({ length: squadTargetMax }).map((_, idx) => (
+              <span
+                key={idx}
+                className={`${styles.squadSlotPip} ${
+                  idx < activeRosterPlayers.length ? styles.squadSlotPipFilled : ''
+                }`}
+                style={
+                  idx < activeRosterPlayers.length
+                    ? { backgroundColor: myTeamColor, borderColor: myTeamColor }
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className={styles.slotMetricsGrid}>
+        <div className={styles.slotMetricCard}>
+          <span className={styles.slotMetricLabel}>SIGNED</span>
+          <span className={`${styles.slotMetricValue} tabular-nums`}>{activeRosterPlayers.length}</span>
+        </div>
+        <div className={styles.slotMetricCard}>
+          <span className={styles.slotMetricLabel}>OVERSEAS</span>
+          <span className={`${styles.slotMetricValue} tabular-nums`} style={{ color: 'var(--cyan-electric)' }}>
+            {overseasTargetMax != null ? `${overseasCount} / ${overseasTargetMax}` : overseasCount}
+          </span>
+        </div>
+        <div className={styles.slotMetricCard}>
+          <span className={styles.slotMetricLabel}>BATTERS</span>
+          <span className={`${styles.slotMetricValue} tabular-nums`}>
+            {activeRosterPlayers.filter((p) => p.player.role === 'BATTER').length}
+          </span>
+        </div>
+        <div className={styles.slotMetricCard}>
+          <span className={styles.slotMetricLabel}>BOWLERS</span>
+          <span className={`${styles.slotMetricValue} tabular-nums`}>
+            {activeRosterPlayers.filter((p) => p.player.role === 'BOWLER').length}
+          </span>
+        </div>
+      </div>
+
+      {/* Signed Roster List or Styled Empty State */}
+      {activeRosterPlayers.length > 0 ? (
+        <div className={styles.signedSection}>
+          <div className={styles.signedSectionTitle}>
+            SIGNED PLAYERS ({activeRosterPlayers.length})
+          </div>
+          <div className={styles.signedMiniList}>
+            {activeRosterPlayers.map((item, idx) => (
+              <div key={idx} className={styles.signedMiniItem}>
+                <span className={styles.signedMiniName}>{item.player.name}</span>
+                <span className={`${styles.signedMiniPrice} tabular-nums`}>
+                  {formatPriceLakhs(item.priceLakhs)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className={styles.emptyPanelState}>
+          <div className={styles.emptyPanelIcon}>
+            <IconShield size={20} />
+          </div>
+          <div className={styles.emptyPanelTitle}>NO SIGNINGS YET</div>
+          <div className={styles.emptyPanelSub}>
+            Win a player on the auction block to fill your squad roster.
+          </div>
+        </div>
+      )}
+
+      {onViewSquadPitch && (
+        <button type="button" className={styles.viewSquadBtn} onClick={onViewSquadPitch}>
+          <IconShield size={15} />
+          <span>VIEW TACTICAL PITCH</span>
+        </button>
+      )}
+
+      {isHost && isMultiplayer && !isAuctionCompleted && (
+        <button
+          type="button"
+          className={styles.hostEndPanelBtn}
+          onClick={() => setShowEndConfirm(true)}
+        >
+          <IconStop size={14} />
+          <span>END AUCTION &amp; SEND SQUAD DMS</span>
+        </button>
+      )}
+    </div>
+  );
+
+  // Render recent auction history / log
+  const renderBidHistory = () => {
+    const logs = isMultiplayer
+      ? (roomState?.soldLog?.slice(-8).reverse() || [])
+      : (soloLogs.slice(-8).reverse());
+
+    const hasActiveBid = highestBidderTeam && !isSold && !isUnsold;
+
+    return (
+      <div className={styles.feedList}>
+        {/* Active Lot Live Bid Indicator */}
+        {hasActiveBid && (
+          <div
+            className={`${styles.feedItem} ${styles.feedItemActiveLive}`}
+            style={{
+              borderColor: `${getReadableTeamTextColor(highestBidderTeam)}66`,
+              backgroundColor: `${IPL_TEAM_COLORS[highestBidderTeam] || '#00e5ff'}18`,
+            }}
+          >
+            <div className={styles.feedItemHeader}>
+              <div
+                className={styles.feedTeamBadge}
+                style={{
+                  borderColor: getReadableTeamTextColor(highestBidderTeam),
+                  backgroundColor: `${IPL_TEAM_COLORS[highestBidderTeam] || 'var(--cyan-electric)'}28`,
+                }}
+              >
+                <span className={styles.livePulseDot} style={{ backgroundColor: getReadableTeamTextColor(highestBidderTeam) }} />
+                <span
+                  className={styles.feedTeamBadgeText}
+                  style={{ color: getReadableTeamTextColor(highestBidderTeam) }}
+                >
+                  HIGH BID: {highestBidderTeam}
+                </span>
+              </div>
+              <span className={`${styles.feedPriceLive} tabular-nums`}>
+                {formatPriceLakhs(currentBidLakhs)}
+              </span>
+            </div>
+            <div className={styles.feedItemDetails}>
+              <span className={styles.feedPlayerNameLive}>
+                {currentPlayer.name} (LOT #{lotNumber})
+              </span>
+              <span className={styles.feedBidderText}>
+                {isMyBid ? 'Held by YOU' : highestBidderUsername ? `by ${highestBidderUsername}` : `by ${highestBidderTeam}`}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {logs.length === 0 && !hasActiveBid ? (
+          <div className={styles.emptyPanelState}>
+            <div className={styles.emptyPanelIcon}>
+              <IconGavel size={20} />
+            </div>
+            <div className={styles.emptyPanelTitle}>AWAITING OPENING HAMMER</div>
+            <div className={styles.emptyPanelSub}>
+              {isMultiplayer
+                ? 'Live bids and hammer results will stream here in real time.'
+                : 'Practice auction is live. Bids and sold lots will appear here.'}
+            </div>
+          </div>
+        ) : (
+          logs.map((item, idx) => {
+            const isItemSold = item.status === 'SOLD';
+            const teamCode = item.teamCode || 'XI';
+            const teamColor = IPL_TEAM_COLORS[teamCode] || '#F59E0B';
+            const teamTextColor = getReadableTeamTextColor(teamCode, '#F5C84B');
+            const teamFullName = IPL_TEAM_FULL_NAMES[teamCode] || teamCode;
+
+            return (
+              <div
+                key={idx}
+                className={`${styles.feedItem} ${isItemSold ? styles.feedItemSold : styles.feedItemUnsold}`}
+                style={isItemSold ? { borderColor: `${teamTextColor}55` } : undefined}
+              >
+                <div className={styles.feedItemHeader}>
+                  {isItemSold ? (
+                    <div
+                      className={styles.feedTeamBadge}
+                      style={{
+                        borderColor: teamTextColor,
+                        backgroundColor: `${teamColor}26`,
+                      }}
+                    >
+                      <span className={styles.feedTeamDot} style={{ backgroundColor: teamTextColor }} />
+                      <span className={styles.feedTeamBadgeText} style={{ color: teamTextColor }}>
+                        SOLD TO {teamCode}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className={styles.feedUnsoldBadge}>
+                      <span className={styles.feedUnsoldDot} />
+                      <span className={styles.feedUnsoldText}>UNSOLD</span>
+                    </div>
+                  )}
+
+                  <span className={`${isItemSold ? styles.feedPriceSold : styles.feedPricePassed} tabular-nums`}>
+                    {isItemSold ? formatPriceLakhs(item.priceLakhs) : 'PASSED'}
+                  </span>
+                </div>
+
+                <div className={styles.feedItemDetails}>
+                  <div className={styles.feedPlayerCol}>
+                    <span className={styles.feedPlayerName}>{item.player.name}</span>
+                    {isItemSold && (
+                      <span className={styles.feedFranchiseSub} style={{ color: teamTextColor }}>
+                        {teamFullName}
+                      </span>
+                    )}
+                  </div>
+                  <span className={styles.feedRoleTag}>
+                    {item.player.role.replace('_', ' ')}
+                  </span>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    );
+  };
+
+  const renderSetIcon = () => {
+    if (currentSetDef?.tier === 'MARQUEE') return <IconStar size={12} />;
+    if (currentSetDef?.code.startsWith('BAT') || currentSetDef?.code.startsWith('UBAT')) return <IconBat size={12} />;
+    if (currentSetDef?.code.startsWith('AR') || currentSetDef?.code.startsWith('UAR')) return <IconBolt size={12} />;
+    if (currentSetDef?.code.startsWith('WK') || currentSetDef?.code.startsWith('UWK')) return <IconGloves size={12} />;
+    if (currentSetDef?.code.startsWith('FAST') || currentSetDef?.code.startsWith('UFAST')) return <IconFlame size={12} />;
+    if (currentSetDef?.code.startsWith('SPIN') || currentSetDef?.code.startsWith('USPIN')) return <IconSpin size={12} />;
+    return <IconStar size={12} />;
+  };
+
+  return (
+    <div className={styles.stageContainer}>
+      <div className={styles.stageVignette} />
+      <div className={styles.stageFloodlights} aria-hidden="true" />
+      {isFinalThree && <div className={styles.stageUrgencyEdges} aria-hidden="true" />}
+
+      <div className={styles.stageContent}>
+        {/* Left Column: Live Bids & History */}
+        <aside className={styles.panel}>
+          <div className={styles.panelHeader}>
+            <span className={styles.panelTitle}>LIVE BIDS</span>
+            <span className={`${styles.panelTag} tabular-nums`}>LOT #{lotNumber}</span>
+          </div>
+          {renderBidHistory()}
+        </aside>
+
+        {/* Center Stage: Hero Player on Lit Podium & Bid Controls */}
+        <main className={styles.centerStage}>
+          {/* Merged Slim Broadcast HUD: Lot + Set Info, Hammer Clock & Current High Bid */}
+          <div className={styles.stageHud}>
+            <div className={styles.lotInfo}>
+              <div className={styles.lotMetaTop}>
+                <span className={`${styles.lotTitle} tabular-nums`}>
+                  LOT {lotNumber}<span className={styles.lotTotalMuted}>/{currentLot?.totalLots || (isMultiplayer ? players.length : practiceLots.length)}</span>
+                </span>
+                {currentPlayer?.auctionSet && (
+                  <span className={styles.lotSetBadge}>
+                    SET {currentPlayer.auctionSet}
+                  </span>
+                )}
+                {isHost && isMultiplayer && !isAuctionCompleted && (
+                  <button
+                    type="button"
+                    className={styles.endAuctionBtn}
+                    onClick={() => setShowEndConfirm(true)}
+                    title="Conclude auction and send final squads to Discord DMs"
+                  >
+                    <IconStop size={10} />
+                    <span>END</span>
+                  </button>
+                )}
+              </div>
+
+              <div className={styles.hudSetRow}>
+                <span className={styles.setTierIcon}>{renderSetIcon()}</span>
+                <span className={styles.setNameHeading}>
+                  {currentSetDef?.name || 'Marquee Superstars'}
+                </span>
+                <span className={`${styles.setLotProgressPill} tabular-nums`}>
+                  {lotIndexInSet}/{totalLotsInSet}
+                </span>
+                {roomState?.queuedNextSet ? (
+                  <span className={styles.queuedSetPill}>
+                    NEXT: {roomState.queuedNextSet}
+                  </span>
+                ) : nextSetDef ? (
+                  <span className={styles.upcomingSetPill} title={`Next set in order: ${nextSetDef.name}`}>
+                    NEXT: {nextSetDef.code}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div
+              className={`${styles.timerBox} ${
+                isSold
+                  ? styles.timerBoxSold
+                  : isUnsold
+                  ? styles.timerBoxUnsold
+                  : isUrgent
+                  ? styles.timerBoxUrgent
+                  : isWarning
+                  ? styles.timerBoxWarning
+                  : ''
+              }`}
+            >
+              <div className={styles.timerHeaderRow}>
+                <IconClock size={11} />
+                <span className={styles.timerLabel}>HAMMER CLOCK</span>
+              </div>
+              <div
+                className={`${styles.timerDigits} tabular-nums ${
+                  isSold
+                    ? styles.timerSold
+                    : isUnsold
+                    ? styles.timerUnsold
+                    : isUrgent
+                    ? styles.timerUrgent
+                    : isWarning
+                    ? styles.timerWarning
+                    : ''
+                }`}
+              >
+                {isSold ? 'SOLD!' : isUnsold ? 'UNSOLD' : `${String(Math.max(0, secondsRemaining)).padStart(2, '0')}s`}
+              </div>
+              <div className={styles.timerMeterTrack} aria-hidden="true">
+                <div
+                  className={`${styles.timerMeterFill} ${
+                    isSold
+                      ? styles.timerMeterSold
+                      : isUnsold
+                      ? styles.timerMeterUnsold
+                      : isUrgent
+                      ? styles.timerMeterUrgent
+                      : isWarning
+                      ? styles.timerMeterWarning
+                      : ''
+                  }`}
+                  style={{ transform: `scaleX(${isSold || isUnsold ? 1 : timerRatio})` }}
+                />
+              </div>
+              {roomState?.config?.bidTimerSeconds !== undefined && isMultiplayer && (
+                <div className={styles.timerNextNote}>
+                  TIMER: {roomState.config.bidTimerSeconds}s
+                </div>
+              )}
+            </div>
+
+            <div className={styles.bidLeaderBox}>
+              <span className={styles.bidLeaderLabel}>
+                {highestBidderTeam ? 'CURRENT HIGH BID' : 'BASE PRICE'}
+              </span>
+              <span key={currentBidLakhs} className={`${styles.bidLeaderAmount} tabular-nums`}>
+                {formatPriceLakhs(currentBidLakhs)}
+              </span>
+              {highestBidderTeam ? (
+                <div
+                  key={`${highestBidderTeam}-${currentBidLakhs}`}
+                  className={`${styles.bidTeamBadge} ${isMyBid ? styles.bidTeamMine : ''}`}
+                  style={{
+                    borderColor: getReadableTeamTextColor(highestBidderTeam),
+                    backgroundColor: `${IPL_TEAM_COLORS[highestBidderTeam] || '#00e5ff'}26`,
+                  }}
+                  title={highestBidderUsername ? `${highestBidderTeam} - ${highestBidderUsername}` : highestBidderTeam}
+                >
+                  <span
+                    className={styles.bidTeamDot}
+                    style={{
+                      backgroundColor: getReadableTeamTextColor(highestBidderTeam),
+                    }}
+                  />
+                  <span className={styles.bidTeamCode} style={{ color: getReadableTeamTextColor(highestBidderTeam) }}>
+                    {highestBidderTeam}
+                  </span>
+                  {isMyBid ? (
+                    <span className={styles.bidTeamYouTag}>YOU</span>
+                  ) : highestBidderUsername ? (
+                    <span className={styles.bidTeamUserText}>({highestBidderUsername})</span>
+                  ) : null}
+                </div>
+              ) : (
+                <span className={styles.noBidLabel}>NO BIDS YET</span>
+              )}
+            </div>
+          </div>
+
+          {/* Hero Center Player Card Anchored Over Lit Podium */}
+          <div className={styles.podiumStageSlot}>
+            <div
+              className={styles.podiumRingGlow}
+              style={
+                leadingTeamColor
+                  ? {
+                      background: `radial-gradient(ellipse at center, ${leadingTeamColor}77 0%, ${leadingTeamColor}28 55%, rgba(0, 0, 0, 0) 80%)`,
+                    }
+                  : undefined
+              }
+              aria-hidden="true"
+            />
+            <div key={currentPlayer.id} className={styles.podiumCardEntrance}>
+              <PlayerCard
+                player={currentPlayer}
+                isSold={isSold}
+                isUnsold={isUnsold}
+                isUrgent={isFinalThree}
+                soldTeamCode={highestBidderTeam}
+                soldPriceLakhs={currentBidLakhs}
+              />
+            </div>
+
+            {isSold && (
+              <div className={styles.soldBanner}>
+                <div className={styles.soldBannerIcon}>
+                  <IconGavel size={20} />
+                </div>
+                <div>
+                  <div className={styles.soldTitle}>HAMMER DOWN · SOLD!</div>
+                  <div className={styles.soldSub}>
+                    Acquired by <strong>{highestBidderName}</strong> for {formatPriceLakhs(currentBidLakhs)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isUnsold && (
+              <div className={styles.soldBanner} style={{ borderColor: 'var(--border-danger)' }}>
+                <div>
+                  <div className={styles.soldTitle} style={{ color: 'var(--red-hammer)' }}>UNSOLD</div>
+                  <div className={styles.soldSub}>No bids received. Moving to next lot.</div>
+                </div>
+              </div>
+            )}
+
+            {hostTimerNotice && !isSold && !isUnsold && (
+              <div className={styles.hostTimerNoticeBanner}>
+                <IconClock size={13} />
+                <span>{hostTimerNotice}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Solo Practice Mode Unified Control Bar (Leave removed; lives in Header) */}
+          {!isMultiplayer && (
+            <div className={styles.cycleRow} role="toolbar" aria-label="Practice auction controls">
+              <button
+                type="button"
+                className={styles.cycleBtn}
+                onClick={handlePrevSoloLot}
+                title="Previous player lot"
+              >
+                <IconPrev size={13} />
+                <span>PREV</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${soloPaused ? styles.cycleBtnActive : ''}`}
+                onClick={() => setSoloPaused((prev) => !prev)}
+                title={soloPaused ? 'Resume auction countdown' : 'Pause auction countdown'}
+              >
+                {soloPaused ? <IconPlay size={13} /> : <IconPause size={13} />}
+                <span>{soloPaused ? 'RESUME' : 'PAUSE'}</span>
+              </button>
+              <span className={`${styles.cycleLotReadout} tabular-nums`}>
+                LOT #{lotNumber}
+              </span>
+              <button
+                type="button"
+                className={styles.cycleBtn}
+                onClick={handleNextSoloLot}
+                title="Skip to next player lot"
+              >
+                <span>NEXT</span>
+                <IconNext size={13} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${styles.cycleBtnCyan}`}
+                onClick={handleNextSoloSet}
+                title="Jump directly to next auction set (e.g. BAT1, AR1, WK1...)"
+              >
+                <IconNextSet size={13} />
+                <span>NEXT SET</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${styles.cycleBtnMuted}`}
+                onClick={handleResetSolo}
+                title="Reset practice session from lot 1"
+              >
+                <IconReset size={13} />
+                <span>RESET</span>
+              </button>
+            </div>
+          )}
+
+          {/* Mobile Drawer Toggle */}
+          <div className={styles.mobileQuickBar}>
+            <button
+              type="button"
+              className={styles.mobileQuickBtn}
+              onClick={() => setMobileDrawer('FEED')}
+            >
+              <IconHistory size={15} />
+              <span>HISTORY</span>
+            </button>
+            <button
+              type="button"
+              className={styles.mobileQuickBtn}
+              onClick={() => setMobileDrawer('WAR_ROOM')}
+            >
+              <IconShield size={15} />
+              <span className="tabular-nums">SQUAD (₹{purseRemainingCr} Cr)</span>
+            </button>
+          </div>
+
+          {/* Real-time Bid Control Bar */}
+          <div className={styles.controlsBar}>
+            <div className={styles.incrementRow}>
+              <button
+                type="button"
+                className={styles.incrementBtn}
+                onClick={() => handlePlaceBid(20)}
+                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode)}
+              >
+                + ₹20L
+              </button>
+              <button
+                type="button"
+                className={styles.incrementBtn}
+                onClick={() => handlePlaceBid(50)}
+                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode)}
+              >
+                + ₹50L
+              </button>
+              <button
+                type="button"
+                className={styles.incrementBtn}
+                onClick={() => handlePlaceBid(100)}
+                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode)}
+              >
+                + ₹1.00 CR
+              </button>
+            </div>
+
+            <div className={styles.bidActionRow}>
+              <button
+                type="button"
+                className={`${styles.bidPaddleBtn} ${
+                  isMyBid
+                    ? styles.bidPaddleHolding
+                    : highestBidderTeam && !isSold && !isUnsold
+                    ? styles.bidPaddleOutbid
+                    : ''
+                }`}
+                onClick={() => handlePlaceBid(25)}
+                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode) || isMyBid}
+              >
+                <IconGavel size={20} className={styles.bidGavelIcon} />
+                <span className="tabular-nums">
+                  {isMultiplayer && !myTeamCode
+                    ? 'SELECT A TEAM IN LOBBY TO BID'
+                    : isSold
+                    ? 'NEXT LOT STARTING...'
+                    : isUnsold
+                    ? 'UNSOLD · NEXT LOT...'
+                    : isMyBid
+                    ? `YOU HOLD BID (${highestBidderTeam}) · ${formatPriceLakhs(currentBidLakhs)}`
+                    : `BID ${formatPriceLakhs(currentBidLakhs + 25)}`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.skipLotBtn} ${
+                  hasVotedSkip ? styles.skipLotBtnVoted : ''
+                } ${isMyBid && !isSoloOrUncontested && !isHost ? styles.skipLotBtnDisabled : ''}`}
+                onClick={handleSkipClick}
+                disabled={isSold || isUnsold || (isMultiplayer && isMyBid && !isSoloOrUncontested && !isHost)}
+                title={
+                  isMyBid && (isSoloOrUncontested || isHost)
+                    ? 'Instant hammer down! Win this lot immediately.'
+                    : isMyBid
+                    ? 'You currently hold the highest bid'
+                    : hasVotedSkip
+                    ? 'You voted to skip this lot'
+                    : highestBidderTeam
+                    ? 'Pass and instantly sell to highest bidder if all others pass'
+                    : 'Vote to skip this player lot'
+                }
+              >
+                <span className={styles.skipBtnIcon}>
+                  {isMyBid && (isSoloOrUncontested || isHost) ? (
+                    <IconGavel size={16} />
+                  ) : isMyBid ? (
+                    <IconCrown size={16} />
+                  ) : hasVotedSkip ? (
+                    <IconCheck size={16} />
+                  ) : (
+                    <IconSkip size={16} />
+                  )}
+                </span>
+                <span className={styles.skipBtnText}>
+                  {isMultiplayer
+                    ? isMyBid
+                      ? isSoloOrUncontested || isHost
+                        ? 'HAMMER (WIN NOW)'
+                        : 'HOLDING BID'
+                      : hasVotedSkip
+                      ? `SKIPPED (${currentSkipCount}/${requiredSkipVotes})`
+                      : highestBidderTeam
+                      ? `PASS (${currentSkipCount}/${requiredSkipVotes})`
+                      : `SKIP (${currentSkipCount}/${requiredSkipVotes})`
+                    : isMyBid
+                    ? 'HAMMER (WIN NOW)'
+                    : highestBidderTeam
+                    ? 'PASS (FOLD)'
+                    : 'SKIP LOT'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </main>
+
+        {/* Right Column: Your Team Status */}
+        <aside className={styles.panel}>
+          <div className={styles.panelHeader}>
+            <span className={styles.panelTitle}>YOUR TEAM</span>
+            <span className={styles.panelTag}>STATUS</span>
+          </div>
+          {renderTeamHUD()}
+        </aside>
+      </div>
+
+      {/* Mobile Drawer Modals */}
+      {mobileDrawer !== 'NONE' && (
+        <div className={styles.modalOverlay} onClick={() => setMobileDrawer('NONE')}>
+          <div className={styles.modalContent} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className={styles.panelHeader}>
+              <span className={styles.panelTitle}>
+                {mobileDrawer === 'FEED' ? 'AUCTION HISTORY' : 'YOUR SQUAD'}
+              </span>
+              <button type="button" className={styles.modalCloseBtn} onClick={() => setMobileDrawer('NONE')} aria-label="Close drawer">
+                <IconClose size={16} />
+              </button>
+            </div>
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+              {mobileDrawer === 'FEED' ? renderBidHistory() : renderTeamHUD()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Host End Confirmation Modal */}
+      {showEndConfirm && (
+        <div className={styles.modalOverlay} onClick={() => setShowEndConfirm(false)}>
+          <div className={styles.concludedModalCard} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className={styles.modalIconDanger}>
+              <IconAlert size={28} />
+            </div>
+            <h3 className={styles.concludedTitle}>End Auction Early?</h3>
+            <p className={styles.concludedText}>
+              Are you sure you want to conclude this auction room? The current bidding stage will close, rosters will be locked, and every manager will automatically receive their complete squad report directly in their Discord DMs.
+            </p>
+            <div className={styles.modalActionRow}>
+              <button
+                type="button"
+                className={styles.modalSecondaryBtn}
+                onClick={() => setShowEndConfirm(false)}
+              >
+                CANCEL
+              </button>
+              <button
+                type="button"
+                className={styles.modalDangerBtn}
+                onClick={() => {
+                  setShowEndConfirm(false);
+                  roomClient?.endAuction();
+                }}
+              >
+                END &amp; SEND SQUAD DMS
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auction Concluded Celebration & Report Modal */}
+      {isAuctionCompleted && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.concludedModalCard} role="dialog" aria-modal="true">
+            <div className={styles.concludedTrophy}>
+              <IconTrophy size={38} />
+            </div>
+            <h2 className={styles.concludedTitle}>AUCTION CONCLUDED!</h2>
+            <p className={styles.concludedText}>
+              The auction has concluded and final rosters are locked.
+            </p>
+
+            <div className={styles.dmSentNotice}>
+              <IconMail size={20} className={styles.dmSentIcon} />
+              <div>
+                <strong>Discord DM Report Sent:</strong>
+                <div className={styles.dmSentSub}>Your full franchise squad and purse summary has been delivered to your DMs!</div>
+              </div>
+            </div>
+
+            <div className={styles.concludedSummaryBox}>
+              <div className={styles.concludedTeamTitle}>
+                {myTeamCode ? `${myTeamCode} FRANCHISE` : 'YOUR SQUAD'}
+              </div>
+              <div className={styles.concludedStatLine}>
+                • Players Signed: <strong className="tabular-nums">{myRoster?.players?.length ?? 0}</strong> / {roomState?.config?.maxSquadSize ?? 18}
+              </div>
+              <div className={styles.concludedStatLine}>
+                • Purse Remaining: <strong className="tabular-nums">₹{purseRemainingCr} Cr</strong>
+              </div>
+            </div>
+
+            <div className={styles.modalActionRow}>
+              {onViewSquadPitch && (
+                <button
+                  type="button"
+                  className={styles.viewSquadBtn}
+                  onClick={onViewSquadPitch}
+                  style={{ margin: 0, flex: 1, padding: '10px' }}
+                >
+                  <IconShield size={15} />
+                  <span>VIEW SQUAD PITCH</span>
+                </button>
+              )}
+              {onReturnHome && (
+                <button
+                  type="button"
+                  className={styles.bidPaddleBtn}
+                  onClick={onReturnHome}
+                  style={{ margin: 0, flex: 1, padding: '10px', fontSize: '13px' }}
+                >
+                  <IconHome size={15} />
+                  <span>RETURN HOME</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inter-Set Democratic Voting Modal */}
+      {roomState?.setVotingState && (
+        <div className={styles.setVotingBackdrop}>
+          <div className={styles.setVotingModalCard} role="dialog" aria-modal="true">
+            <div className={styles.setVotingHeader}>
+              <div className={styles.setVotingBadge}>
+                <IconVote size={13} />
+                <span>
+                  INTER-SET VOTE · {roomState.setVotingState.status === 'VOTING' ? `${roomState.setVotingState.timerRemaining}s REMAINING` : 'RESOLVED'}
+                </span>
+              </div>
+              <h2 className={styles.setVotingTitle}>
+                SET {roomState.setVotingState.currentSetFinished} FINISHED
+              </h2>
+              <p className={styles.setVotingSubtitle}>
+                Vote for the next auction set to bring forward. A strict majority (&gt;50%) brings that set next; otherwise normal IPL sequence continues.
+              </p>
+            </div>
+
+            {roomState.setVotingState.status === 'RESOLVED' ? (
+              <div
+                className={`${styles.setVotingResolvedBox} ${
+                  roomState.setVotingState.hasMajority ? styles.resolvedMajority : styles.resolvedDefault
+                }`}
+              >
+                {roomState.setVotingState.hasMajority ? (
+                  <>
+                    <div className={styles.resolvedIcon}>
+                      <IconTrophy size={28} />
+                    </div>
+                    <div className={styles.resolvedHeading}>
+                      SET {roomState.setVotingState.winningSet} WON BY MAJORITY!
+                    </div>
+                    <div className={styles.resolvedSub}>
+                      {(roomState.setVotingState.winningSet && AUCTION_SET_MAP[roomState.setVotingState.winningSet]?.name) || roomState.setVotingState.winningSet} lots will be brought forward next!
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className={styles.resolvedIcon}>
+                      <IconBalance size={28} />
+                    </div>
+                    <div className={styles.resolvedHeading}>
+                      NO MAJORITY — CONTINUING IN ORDER
+                    </div>
+                    <div className={styles.resolvedSub}>
+                      Continuing with standard sequence: SET {roomState.setVotingState.winningSet} ({(roomState.setVotingState.winningSet && AUCTION_SET_MAP[roomState.setVotingState.winningSet]?.name) || roomState.setVotingState.winningSet})
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className={styles.setVotingGrid}>
+                {roomState.setVotingState.eligibleSets.map((setCode) => {
+                  const setDef = AUCTION_SET_MAP[setCode];
+                  const voteCount = Object.values(roomState.setVotingState!.votes).filter((s) => s === setCode).length;
+                  const isMyVote = Boolean(user?.id && roomState.setVotingState!.votes[user.id] === setCode);
+
+                  return (
+                    <button
+                      key={setCode}
+                      type="button"
+                      className={`${styles.setOptionCard} ${isMyVote ? styles.setOptionActive : ''}`}
+                      onClick={() => roomClient?.voteNextSet(setCode)}
+                    >
+                      <div className={styles.setOptionTop}>
+                        <span className={styles.setOptionCode}>SET {setCode}</span>
+                        <span className={`${styles.setOptionVotes} ${voteCount > 0 ? styles.hasVotes : ''} tabular-nums`}>
+                          <IconVote size={12} />
+                          <span>{voteCount}</span>
+                        </span>
+                      </div>
+                      <div className={styles.setOptionName}>
+                        {setDef?.name || setCode}
+                      </div>
+                      <div className={styles.setOptionDesc}>
+                        {setDef?.description || 'IPL Auction Set'}
+                      </div>
+                      {isMyVote && (
+                        <div className={styles.setOptionMyVoteTag}>
+                          <IconCheck size={12} />
+                          <span>YOUR VOTE</span>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,220 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { Player } from '../types/player';
+import { slugify, parseCsv, determineRole, calculateRatings, determineBasePriceLakhs, transformRow } from '../../../../scripts/import-ipl-players';
+
+describe('Player Dataset Validation Tests', () => {
+  const jsonPath = path.resolve(__dirname, 'players.json');
+  const csvPath = path.resolve(__dirname, '../../../../datas/ipl-players-dataset.csv');
+
+  let players: Player[] = [];
+
+  beforeAll(() => {
+    expect(fs.existsSync(jsonPath)).toBe(true);
+    const content = fs.readFileSync(jsonPath, 'utf8');
+    players = JSON.parse(content);
+  });
+
+  test('imported player count matches source CSV count exactly', () => {
+    const csvContent = fs.readFileSync(csvPath, 'utf8');
+    const rows = parseCsv(csvContent);
+    expect(players.length).toBe(rows.length);
+    expect(players.length).toBe(182);
+  });
+
+  test('stable unique IDs generated for all players with no collisions', () => {
+    const idSet = new Set<string>();
+    for (const player of players) {
+      expect(player.id).toBeTruthy();
+      expect(typeof player.id).toBe('string');
+      expect(player.id).toMatch(/^[a-z0-9-]+-[a-z]+$/);
+      expect(idSet.has(player.id)).toBe(false);
+      idSet.add(player.id);
+    }
+  });
+
+  test('slugify produces predictable, lowercase, URL-safe slugs', () => {
+    expect(slugify('Virat Kohli', 'IND')).toBe('virat-kohli-ind');
+    expect(slugify('Glenn Maxwell', 'AUS')).toBe('glenn-maxwell-aus');
+    expect(slugify('Quinton de Kock', 'SA')).toBe('quinton-de-kock-sa');
+  });
+
+  test('every player has required core fields populated', () => {
+    for (const p of players) {
+      expect(p.name).toBeTruthy();
+      expect(p.country).toBeTruthy();
+      expect(typeof p.isOverseas).toBe('boolean');
+      expect(p.age).toBeGreaterThan(15);
+      expect(p.age).toBeLessThan(50);
+      expect(['BATTER', 'BOWLER', 'ALL_ROUNDER', 'WICKET_KEEPER']).toContain(p.role);
+      expect(Array.isArray(p.iplTeams)).toBe(true);
+      expect(p.auction).toBeDefined();
+      expect(p.auction.ratingMethod).toBe('DETERMINISTIC_STATISTICAL_V1');
+      expect(p.dataSource.dataset).toBe('datas/ipl-players-dataset.csv');
+    }
+  });
+
+  test('game ratings are bounded between 30 and 99 with reasonable distributions', () => {
+    for (const p of players) {
+      expect(p.auction.overallRating).toBeGreaterThanOrEqual(50);
+      expect(p.auction.overallRating).toBeLessThanOrEqual(99);
+      expect(p.auction.battingRating).toBeGreaterThanOrEqual(30);
+      expect(p.auction.battingRating).toBeLessThanOrEqual(99);
+      expect(p.auction.bowlingRating).toBeGreaterThanOrEqual(30);
+      expect(p.auction.bowlingRating).toBeLessThanOrEqual(99);
+      expect(p.auction.fieldingRating).toBeGreaterThanOrEqual(50);
+      expect(p.auction.fieldingRating).toBeLessThanOrEqual(95);
+      expect([20, 50, 100, 150, 200]).toContain(p.auction.basePriceLakhs);
+    }
+  });
+
+  test('overseas player status is correctly determined', () => {
+    const indianPlayers = players.filter((p) => p.country === 'IND');
+    const overseasPlayers = players.filter((p) => p.country !== 'IND');
+
+    expect(indianPlayers.length).toBe(118);
+    expect(overseasPlayers.length).toBe(64);
+
+    for (const p of indianPlayers) {
+      expect(p.isOverseas).toBe(false);
+    }
+    for (const p of overseasPlayers) {
+      expect(p.isOverseas).toBe(true);
+    }
+  });
+
+  test('country normalization and overseas policy test', () => {
+    // Known domestic
+    const indian = players.filter((p) => p.country === 'IND');
+    expect(indian.length).toBe(118);
+    for (const p of indian) {
+      expect(p.isOverseas).toBe(false);
+    }
+
+    // Known overseas countries in dataset
+    const validOverseasCountries = new Set(['WI', 'AUS', 'SA', 'NZ', 'ENG', 'SL', 'AFG', 'BAN']);
+    const overseas = players.filter((p) => p.country !== 'IND');
+    expect(overseas.length).toBe(64);
+    for (const p of overseas) {
+      expect(p.isOverseas).toBe(true);
+      expect(validOverseasCountries.has(p.country)).toBe(true);
+    }
+  });
+
+  test('re-import is 100% deterministic with identical IDs and ratings', () => {
+    const csvContent = fs.readFileSync(csvPath, 'utf8');
+    const rows = parseCsv(csvContent);
+    rows.forEach((row, idx) => {
+      const p1 = players[idx];
+      const p2 = transformRow(row, idx);
+      expect(p1.id).toBe(p2.id);
+      expect(p1.auction.overallRating).toBe(p2.auction.overallRating);
+      expect(p1.auction.battingRating).toBe(p2.auction.battingRating);
+      expect(p1.auction.bowlingRating).toBe(p2.auction.bowlingRating);
+      expect(p1.auction.fieldingRating).toBe(p2.auction.fieldingRating);
+      expect(p1.auction.basePriceLakhs).toBe(p2.auction.basePriceLakhs);
+    });
+  });
+
+  test('pure bowler tailender batting edge-case is handled gracefully', () => {
+    // Pure bowlers with 0 runs should receive deterministic baseline tailender score (35)
+    const pureBowlersWithZeroRuns = players.filter((p) => p.role === 'BOWLER' && p.stats.iplBatting?.runs === 0);
+    expect(pureBowlersWithZeroRuns.length).toBeGreaterThan(0);
+    for (const b of pureBowlersWithZeroRuns) {
+      expect(b.auction.battingRating).toBe(35);
+    }
+  });
+
+  test('non-bowler bowling rating edge-case is handled gracefully', () => {
+    // Pure batters with 0 wickets should receive baseline 30 bowling rating
+    const pureBattersWithZeroWickets = players.filter((p) => (p.role === 'BATTER' || p.role === 'WICKET_KEEPER') && p.stats.iplBowling?.wickets === 0);
+    expect(pureBattersWithZeroWickets.length).toBeGreaterThan(0);
+    for (const b of pureBattersWithZeroWickets) {
+      expect(b.auction.bowlingRating).toBe(30);
+    }
+  });
+
+  test('IPL auction sets, subRoles, and cappedStatus are fully populated and valid', () => {
+    const validSubRoles = new Set(['BAT', 'WK', 'AR', 'FAST', 'SPIN']);
+    const validCapped = new Set(['CAPPED', 'UNCAPPED']);
+
+    for (const p of players) {
+      expect(validSubRoles.has(p.subRole!)).toBe(true);
+      expect(validCapped.has(p.cappedStatus!)).toBe(true);
+      expect(p.auctionSet).toBeTruthy();
+      expect(typeof p.auctionSet).toBe('string');
+      expect(p.auction.auctionSet).toBe(p.auctionSet);
+    }
+
+    // Verify Marquee sets M1 and M2 each have 8 superstar lots
+    const m1 = players.filter((p) => p.auctionSet === 'M1');
+    const m2 = players.filter((p) => p.auctionSet === 'M2');
+    expect(m1.length).toBe(8);
+    expect(m2.length).toBe(8);
+  });
+
+  test('buildAuctionLotSequence sequences sets in strict canonical IPL order for standard mode', () => {
+    const { buildAuctionLotSequence } = require('../types/auctionSets');
+    const sequence: Player[] = buildAuctionLotSequence(players, 'test-standard-seed');
+    expect(sequence.length).toBe(players.length);
+
+    // Verify first 8 lots are M1
+    for (let i = 0; i < 8; i++) {
+      expect(sequence[i].auctionSet).toBe('M1');
+    }
+    // Verify lots 8 to 15 are M2
+    for (let i = 8; i < 16; i++) {
+      expect(sequence[i].auctionSet).toBe('M2');
+    }
+    // Verify lots 16 to 23 are BAT1
+    for (let i = 16; i < 24; i++) {
+      expect(sequence[i].auctionSet).toBe('BAT1');
+      expect(sequence[i].subRole).toBe('BAT');
+    }
+  });
+
+  test('buildAuctionLotSequence sequences sets in fast blitz mode interleaving all key roles', () => {
+    const { buildAuctionLotSequence } = require('../types/auctionSets');
+    const sequence: Player[] = buildAuctionLotSequence(players, {
+      seed: 'test-blitz-seed',
+      isFastMode: true,
+      maxPerSet: 2,
+    });
+    expect(sequence.length).toBe(players.length);
+
+    // Fast blitz sequence:
+    // Lots 0-1: M1
+    expect(sequence[0].auctionSet).toBe('M1');
+    expect(sequence[1].auctionSet).toBe('M1');
+
+    // Lots 2-3: BAT1 (Capped Batters)
+    expect(sequence[2].auctionSet).toBe('BAT1');
+    expect(sequence[2].subRole).toBe('BAT');
+    expect(sequence[3].auctionSet).toBe('BAT1');
+    expect(sequence[3].subRole).toBe('BAT');
+
+    // Lots 4-5: AR1 (Capped All-Rounders)
+    expect(sequence[4].auctionSet).toBe('AR1');
+    expect(sequence[4].subRole).toBe('AR');
+    expect(sequence[5].auctionSet).toBe('AR1');
+    expect(sequence[5].subRole).toBe('AR');
+
+    // Lots 6-7: WK1 (Capped Wicketkeepers)
+    expect(sequence[6].auctionSet).toBe('WK1');
+    expect(sequence[6].subRole).toBe('WK');
+    expect(sequence[7].auctionSet).toBe('WK1');
+    expect(sequence[7].subRole).toBe('WK');
+
+    // Lots 8-9: FAST1 (Capped Fast Bowlers)
+    expect(sequence[8].auctionSet).toBe('FAST1');
+    expect(sequence[8].subRole).toBe('FAST');
+    expect(sequence[9].auctionSet).toBe('FAST1');
+    expect(sequence[9].subRole).toBe('FAST');
+
+    // Lots 10-11: SPIN1 (Capped Spinners)
+    expect(sequence[10].auctionSet).toBe('SPIN1');
+    expect(sequence[10].subRole).toBe('SPIN');
+    expect(sequence[11].auctionSet).toBe('SPIN1');
+    expect(sequence[11].subRole).toBe('SPIN');
+  });
+});

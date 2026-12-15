@@ -1,0 +1,11 @@
+node_modules/
+dist/
+packages/server/dist-node/
+.env
+.dev.vars
+.wrangler/
+.vercel/
+screenshots/
+coverage/
+*.log
+.DS_Store

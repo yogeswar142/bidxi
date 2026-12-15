@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: bidxi-server
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ipl-mock-auction/shared build && pnpm --filter @ipl-mock-auction/server build:node
+    startCommand: pnpm --filter @ipl-mock-auction/server start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_BOT_TOKEN
+        sync: false

@@ -1,0 +1,50 @@
+services:
+  # Game backend server (Node.js + WebSockets + Discord OAuth exchange)
+  server:
+    build:
+      context: .
+      target: server
+    container_name: bidxi-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - ./packages/server/src:/app/packages/server/src
+      - ./packages/shared/src:/app/packages/shared/src
+
+  # Game frontend client (Vite + React + Discord Activity UI)
+  client:
+    build:
+      context: .
+      target: client
+    container_name: bidxi-client
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=development
+      - VITE_BACKEND_URL=http://server:8787
+    volumes:
+      - ./packages/client/src:/app/packages/client/src
+      - ./packages/client/public:/app/packages/client/public
+      - ./packages/shared/src:/app/packages/shared/src
+    depends_on:
+      - server
+
+  # Optional Cloudflare Tunnel container
+  # To run with tunnel included: docker compose --profile tunnel up
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: bidxi-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://client:5173
+    depends_on:
+      - client
+    profiles:
+      - tunnel
