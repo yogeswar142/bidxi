@@ -4,4 +4,7 @@ dist
 **/dist
 .git
 .gitignore
+.env
+.env.*
+deploy-env
 *.log

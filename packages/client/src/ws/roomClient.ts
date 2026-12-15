@@ -1,15 +1,27 @@
 import { ClientMessage, ServerMessage, RoomState, AuctionConfig } from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
+import { getActiveSessionToken } from '../auth/authClient';
 
 export interface RoomClientCallbacks {
   onStateUpdate: (state: RoomState) => void;
-  onError?: (message: string) => void;
+  onError?: (message: string, code?: string) => void;
   onAuctionStarted?: () => void;
   onAuctionCompleted?: (summary: any) => void;
   onRoomDiscarded?: (reason: string) => void;
   onConnected?: () => void;
   onDisconnected?: () => void;
 }
+
+export function buildApiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (isRunningInDiscord) {
+    return cleanPath;
+  }
+  const configured = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+  return configured ? `${configured}${cleanPath}` : cleanPath;
+}
+
+const FATAL_CLOSE_CODES = new Set([4000, 4001, 4003, 4004]);
 
 export class RoomClient {
   private ws: WebSocket | null = null;
@@ -20,6 +32,7 @@ export class RoomClient {
   private reconnectTimer: any = null;
   private heartbeatTimer: any = null;
   private isExplicitlyClosed = false;
+  private currentLotNumber: number | null = null;
 
   constructor(
     roomCode: string,
@@ -36,8 +49,6 @@ export class RoomClient {
   public connect() {
     this.isExplicitlyClosed = false;
 
-    // Inside Discord Activity, connect relative so Discord URL Mapping proxies /api -> backend cleanly.
-    // On standalone web (e.g. Vercel frontend + Render backend), use VITE_API_URL if configured.
     const configuredApiUrl = !isRunningInDiscord
       ? import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '')
       : '';
@@ -51,27 +62,25 @@ export class RoomClient {
       wsBase = `${wsProto}//${window.location.host}`;
     }
 
-    const wsUrl = `${wsBase}/api/ws?roomCode=${encodeURIComponent(this.roomCode)}&userId=${encodeURIComponent(this.user.id)}`;
+    const wsUrl = `${wsBase}/api/ws?roomCode=${encodeURIComponent(this.roomCode)}`;
+    const sessionToken = getActiveSessionToken();
 
     try {
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        console.log(`[WS CLIENT] Connected to room ${this.roomCode}`);
+        if (!sessionToken) {
+          this.isExplicitlyClosed = true;
+          this.ws?.close(4001, 'Missing session token');
+          this.callbacks.onError?.('Your session expired. Please sign in again.', 'AUTH_REQUIRED');
+          return;
+        }
 
-        // 1. Send JOIN_ROOM message immediately on connection with initialConfig
+        // Security rule: send AUTH with signed token as first frame; NEVER put token in URL
         this.send({
-          type: 'JOIN_ROOM',
-          roomCode: this.roomCode,
-          user: this.user,
-          initialConfig: this.initialConfig,
+          type: 'AUTH',
+          token: sessionToken,
         });
-
-        // 2. Notify onConnected listener
-        this.callbacks.onConnected?.();
-
-        // 3. Start heartbeat ping
-        this.startHeartbeat();
       };
 
       this.ws.onmessage = (event) => {
@@ -83,10 +92,18 @@ export class RoomClient {
         }
       };
 
-      this.ws.onclose = () => {
-        console.warn(`[WS CLIENT] Disconnected from room ${this.roomCode}`);
+      this.ws.onclose = (event) => {
+        console.warn(`[WS CLIENT] Disconnected from room ${this.roomCode} (code=${event.code})`);
         this.stopHeartbeat();
         this.callbacks.onDisconnected?.();
+
+        if (FATAL_CLOSE_CODES.has(event.code)) {
+          this.isExplicitlyClosed = true;
+          if (event.code === 4004) {
+            this.callbacks.onRoomDiscarded?.(event.reason || 'Room not found or has ended.');
+          }
+          return;
+        }
 
         if (!this.isExplicitlyClosed) {
           this.scheduleReconnect();
@@ -124,12 +141,28 @@ export class RoomClient {
     this.send({ type: 'START_AUCTION' });
   }
 
-  public updateConfig(config: any) {
+  public pauseAuction() {
+    this.send({ type: 'PAUSE_AUCTION' });
+  }
+
+  public resumeAuction() {
+    this.send({ type: 'RESUME_AUCTION' });
+  }
+
+  public advanceLot() {
+    this.send({ type: 'ADVANCE_LOT' });
+  }
+
+  public resetAuction() {
+    this.send({ type: 'RESET_AUCTION' });
+  }
+
+  public updateConfig(config: Partial<AuctionConfig>) {
     this.send({ type: 'UPDATE_CONFIG', config });
   }
 
-  public placeBid(amountLakhs: number) {
-    this.send({ type: 'PLACE_BID', amountLakhs });
+  public placeBid(amountLakhs: number, lotNumber?: number) {
+    this.send({ type: 'PLACE_BID', amountLakhs, lotNumber });
   }
 
   public voteSkip() {
@@ -165,14 +198,26 @@ export class RoomClient {
       this.reconnectTimer = null;
     }
     if (this.ws) {
-      this.ws.close();
+      this.ws.close(1000, 'Client disconnect');
       this.ws = null;
     }
   }
 
   private handleServerMessage(msg: ServerMessage) {
     switch (msg.type) {
+      case 'AUTH_OK':
+        this.send({
+          type: 'JOIN_ROOM',
+          roomCode: this.roomCode,
+          user: this.user,
+          initialConfig: this.initialConfig,
+        });
+        this.callbacks.onConnected?.();
+        this.startHeartbeat();
+        break;
+
       case 'ROOM_STATE_SNAPSHOT':
+        this.currentLotNumber = msg.state.currentLot?.lotNumber ?? null;
         this.callbacks.onStateUpdate(msg.state);
         break;
 
@@ -183,7 +228,14 @@ export class RoomClient {
         } as any);
         break;
 
+      case 'HOST_CHANGED':
+        // Followed immediately by snapshot; keep hook ready
+        break;
+
       case 'BID_UPDATE':
+        if (this.currentLotNumber && msg.lotNumber && msg.lotNumber !== this.currentLotNumber) {
+          return;
+        }
         this.callbacks.onStateUpdate({
           currentLot: {
             highestBidLakhs: msg.highestBidLakhs,
@@ -191,6 +243,7 @@ export class RoomClient {
             highestBidderTeam: msg.highestBidderTeam,
             highestBidderName: msg.highestBidderName,
             timerRemaining: msg.timerRemaining,
+            lotEndsAt: msg.lotEndsAt,
             skipVotes: msg.skipVotes,
             totalLots: msg.totalLots,
           },
@@ -215,6 +268,7 @@ export class RoomClient {
             status: 'SOLD',
             highestBidderId: msg.winnerId,
             highestBidLakhs: msg.priceLakhs,
+            lotEndsAt: null,
           },
         } as any);
         break;
@@ -223,12 +277,13 @@ export class RoomClient {
         this.callbacks.onStateUpdate({
           currentLot: {
             status: 'UNSOLD',
+            lotEndsAt: null,
           },
         } as any);
         break;
 
       case 'BID_REJECTED':
-        this.callbacks.onError?.(msg.reason);
+        this.callbacks.onError?.(msg.reason, msg.code);
         break;
 
       case 'AUCTION_STARTED':
@@ -246,7 +301,7 @@ export class RoomClient {
         break;
 
       case 'ERROR':
-        this.callbacks.onError?.(msg.message);
+        this.callbacks.onError?.(msg.message, msg.code);
         break;
     }
   }
@@ -270,9 +325,9 @@ export class RoomClient {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.isExplicitlyClosed) {
-        console.log('[WS CLIENT] Attempting reconnect...');
+        console.log(`[WS CLIENT] Attempting reconnect to ${this.roomCode}...`);
         this.connect();
       }
-    }, 3000);
+    }, 2000);
   }
 }

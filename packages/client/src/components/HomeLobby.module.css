@@ -1546,3 +1546,137 @@
   }
 }
 
+
+/* =========================================================================
+   ACTIVE ROOM RESUME PROMPT & ACCOUNT ACTIONS (PHASE 3)
+   ========================================================================= */
+.resumeBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(11, 20, 38, 0.96) 100%);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  box-shadow: var(--shadow-elevation-1);
+}
+
+.resumeInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.resumeTitle {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text-cyan);
+  text-transform: uppercase;
+}
+
+.resumeSub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.resumeActionBtn {
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: var(--gold-gradient);
+  color: #080d17;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.resumeActionBtn:hover {
+  filter: brightness(1.06);
+}
+
+.profileActionsRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.upgradeProfileBtn,
+.logoutProfileBtn {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.upgradeProfileBtn {
+  flex: 1;
+  background: rgba(212, 175, 55, 0.14);
+  border: 1px solid var(--border-gold);
+  color: var(--gold-bright);
+}
+
+.upgradeProfileBtn:hover {
+  background: rgba(212, 175, 55, 0.24);
+}
+
+.logoutProfileBtn {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid var(--border-danger);
+  color: #fca5a5;
+}
+
+.logoutProfileBtn:hover {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+.upgradeInput {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-medium);
+  background: rgba(4, 7, 15, 0.85);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.upgradeInput:focus {
+  outline: none;
+  border-color: var(--cyan-electric);
+}
+
+@media (max-width: 640px) {
+  .resumeBanner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .resumeActionBtn {
+    justify-content: center;
+  }
+}

@@ -1,0 +1,735 @@
+import test, { describe, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { WebSocket } from 'ws';
+import {
+  ClientMessage,
+  ServerMessage,
+  MIN_PLAYER_BASE_PRICE_LAKHS,
+  ROOM_CONFIG_LIMITS,
+} from '@ipl-mock-auction/shared';
+import { RoomManager, RoomConnection, MemoryRoom } from '../src/rooms/RoomManager.js';
+import { VerifiedSender } from '../src/auth/connectionIdentity.js';
+import { parseAndValidateClientMessage, validatePartialConfig } from '../src/validation/messages.js';
+import { createAuctionHttpServer } from '../src/dev-server.js';
+
+interface RecordedConnection extends RoomConnection {
+  messages: ServerMessage[];
+  closedWith: Array<{ code?: number; reason?: string }>;
+}
+
+function makeSender(userId: string, username = userId): VerifiedSender {
+  return { userId, username, accountType: 'guest', isVerified: true };
+}
+
+function createMockConn(userId: string): RecordedConnection {
+  const messages: ServerMessage[] = [];
+  const closedWith: Array<{ code?: number; reason?: string }> = [];
+  return {
+    userId,
+    messages,
+    closedWith,
+    send(msg) {
+      messages.push(msg);
+    },
+    close(code, reason) {
+      closedWith.push({ code, reason });
+    },
+  };
+}
+
+function connectUser(room: MemoryRoom, userId: string, username = userId, initialConfig?: any) {
+  const conn = createMockConn(userId);
+  const ok = room.addConnection(userId, conn);
+  assert.equal(ok, true);
+  room.handleMessage(makeSender(userId, username), {
+    type: 'JOIN_ROOM',
+    roomCode: room.state.roomCode,
+    user: { id: userId, username },
+    initialConfig,
+  });
+  return conn;
+}
+
+function lastError(conn: RecordedConnection) {
+  for (let i = conn.messages.length - 1; i >= 0; i--) {
+    const m = conn.messages[i];
+    if (m.type === 'ERROR' || m.type === 'BID_REJECTED') {
+      return m;
+    }
+  }
+  return null;
+}
+
+function httpRequest(
+  server: http.Server,
+  method: string,
+  path: string,
+  body?: any,
+  bearerToken?: string
+): Promise<{ status: number; data: any }> {
+  return new Promise((resolve, reject) => {
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') {
+      reject(new Error('Invalid server address'));
+      return;
+    }
+    const payload = body !== undefined ? JSON.stringify(body) : undefined;
+    const headers: Record<string, string | number> = {};
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
+    if (bearerToken) {
+      headers['Authorization'] = `Bearer ${bearerToken}`;
+    }
+    const req = http.request(
+      {
+        agent: false,
+        hostname: '127.0.0.1',
+        port: addr.port,
+        path,
+        method,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (c) => (raw += c));
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode || 500, data: raw ? JSON.parse(raw) : {} });
+          } catch {
+            resolve({ status: res.statusCode || 500, data: raw });
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+class WsTestClient {
+  public ws: WebSocket;
+  public queue: ServerMessage[] = [];
+  private waiters: Array<(msg: ServerMessage) => void> = [];
+
+  constructor(url: string) {
+    this.ws = new WebSocket(url);
+    this.ws.on('message', (data) => {
+      const msg = JSON.parse(data.toString()) as ServerMessage;
+      const waiter = this.waiters.shift();
+      if (waiter) {
+        waiter(msg);
+      } else {
+        this.queue.push(msg);
+      }
+    });
+  }
+
+  public waitForOpen(): Promise<void> {
+    if (this.ws.readyState === WebSocket.OPEN) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      this.ws.once('open', () => resolve());
+      this.ws.once('error', reject);
+    });
+  }
+
+  public nextMessage(predicate?: (m: ServerMessage) => boolean, timeoutMs = 3000): Promise<ServerMessage> {
+    if (predicate) {
+      const idx = this.queue.findIndex(predicate);
+      if (idx !== -1) {
+        const [found] = this.queue.splice(idx, 1);
+        return Promise.resolve(found);
+      }
+    } else if (this.queue.length > 0) {
+      return Promise.resolve(this.queue.shift()!);
+    }
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error('Timed out waiting for WebSocket message'));
+      }, timeoutMs);
+
+      const check = () => {
+        const nextWaiter = (msg: ServerMessage) => {
+          if (!predicate || predicate(msg)) {
+            clearTimeout(timer);
+            resolve(msg);
+          } else {
+            this.queue.push(msg);
+            this.waiters.push(nextWaiter);
+          }
+        };
+        this.waiters.push(nextWaiter);
+      };
+      check();
+    });
+  }
+
+  public waitForClose(timeoutMs = 3000): Promise<{ code: number; reason: string }> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for WS close')), timeoutMs);
+      this.ws.once('close', (code, reason) => {
+        clearTimeout(timer);
+        resolve({ code, reason: reason.toString() });
+      });
+    });
+  }
+
+  public send(msg: any) {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  public close() {
+    if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+      this.ws.close();
+    }
+  }
+}
+
+describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
+  const manager = RoomManager.getInstance();
+
+  beforeEach(() => {
+    manager.clearAllForTest();
+  });
+
+  afterEach(() => {
+    manager.clearAllForTest();
+  });
+
+  test('ignores forged JOIN_ROOM user.id in favor of connection sender identity', () => {
+    const room = manager.createRoom('host-1', 'XI-1001', undefined, {
+      celebrationDelayMs: 5000,
+    });
+    const hostConn = connectUser(room, 'host-1', 'HostUser');
+    const intruderConn = createMockConn('intruder-99');
+    room.addConnection('intruder-99', intruderConn);
+
+    // Attempt to impersonate host-1 in payload
+    room.handleMessage(makeSender('intruder-99', 'Spoofer'), {
+      type: 'JOIN_ROOM',
+      roomCode: 'XI-1001',
+      user: { id: 'host-1', username: 'FakeHost' },
+    });
+
+    assert.equal(room.state.hostId, 'host-1');
+    assert.ok(room.state.participants['intruder-99']);
+    assert.equal(room.state.participants['intruder-99'].isHost, false);
+    assert.equal(room.state.participants['intruder-99'].role, 'PARTICIPANT');
+    assert.equal(hostConn.closedWith.length, 0);
+  });
+
+  test('forged/unauthorized host-only commands are rejected for non-host participant, owner, spectator, and non-member', () => {
+    const room = manager.createRoom('host-1', 'XI-1002', undefined, {
+      celebrationDelayMs: 5000,
+    });
+    connectUser(room, 'host-1', 'Host');
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+
+    const ownerConn = connectUser(room, 'owner-2', 'Owner2');
+    room.handleMessage(makeSender('owner-2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+
+    const hostOnlyMessages: ClientMessage[] = [
+      { type: 'START_AUCTION' },
+      { type: 'PAUSE_AUCTION' },
+      { type: 'RESUME_AUCTION' },
+      { type: 'FORCE_SKIP_LOT' },
+      { type: 'ADVANCE_LOT' },
+      { type: 'RESET_AUCTION' },
+      { type: 'SELECT_NEXT_SET', setCode: 'BAT1' },
+      { type: 'UPDATE_CONFIG', config: { bidTimerSeconds: 20 } },
+      { type: 'END_AUCTION' },
+    ];
+
+    for (const msg of hostOnlyMessages) {
+      const beforeCount = ownerConn.messages.length;
+      room.handleMessage(makeSender('owner-2'), msg);
+      assert.ok(ownerConn.messages.length > beforeCount, `Expected rejection for ${msg.type}`);
+      const err = lastError(ownerConn);
+      assert.equal(err?.type, 'ERROR');
+      assert.equal((err as any).code, 'HOST_ONLY', `Expected HOST_ONLY for ${msg.type}`);
+    }
+
+    const outsiderConn = createMockConn('outsider-x');
+    room.addConnection('outsider-x', outsiderConn);
+    for (const msg of hostOnlyMessages) {
+      const before = outsiderConn.messages.length;
+      room.handleMessage(makeSender('outsider-x'), msg);
+      assert.ok(outsiderConn.messages.length > before, `Expected error for outsider ${msg.type}`);
+      assert.equal((lastError(outsiderConn) as any)?.code, 'HOST_ONLY');
+    }
+
+    // Outsider (not joined via JOIN_ROOM) rejected from CLAIM_TEAM, UNCLAIM_TEAM, TOGGLE_READY, VOTE_SKIP, VOTE_NEXT_SET, PLACE_BID
+    const notJoinedBlocked: ClientMessage[] = [
+      { type: 'CLAIM_TEAM', teamCode: 'CSK' },
+      { type: 'UNCLAIM_TEAM' },
+      { type: 'TOGGLE_READY' },
+    ];
+    for (const msg of notJoinedBlocked) {
+      const before = outsiderConn.messages.length;
+      room.handleMessage(makeSender('outsider-x'), msg);
+      assert.ok(outsiderConn.messages.length > before, `Expected NOT_IN_ROOM for ${msg.type}`);
+      assert.equal((lastError(outsiderConn) as any)?.code, 'NOT_IN_ROOM');
+    }
+
+    // Start auction as host, add late spectator, and verify spectator is also blocked from every host control
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+    assert.equal(room.state.phase, 'AUCTION');
+
+    for (const msg of [{ type: 'VOTE_SKIP' }, { type: 'VOTE_NEXT_SET', setCode: 'BAT1' }] as ClientMessage[]) {
+      const before = outsiderConn.messages.length;
+      room.handleMessage(makeSender('outsider-x'), msg);
+      assert.ok(outsiderConn.messages.length > before, `Expected rejection for outsider ${msg.type}`);
+      assert.equal((lastError(outsiderConn) as any)?.code, 'SPECTATOR_READ_ONLY');
+    }
+
+    const specConn = connectUser(room, 'spec-3', 'LateSpec');
+    assert.equal(room.state.participants['spec-3'].role, 'SPECTATOR');
+
+    for (const msg of hostOnlyMessages) {
+      const before = specConn.messages.length;
+      room.handleMessage(makeSender('spec-3'), msg);
+      assert.ok(specConn.messages.length > before, `Expected HOST_ONLY for spectator ${msg.type}`);
+      assert.equal((lastError(specConn) as any)?.code, 'HOST_ONLY');
+    }
+  });
+
+  test('late joiners become read-only SPECTATOR and cannot claim, bid, or vote', () => {
+    const room = manager.createRoom('host-1', 'XI-1003', undefined, {
+      celebrationDelayMs: 5000,
+    });
+    connectUser(room, 'host-1', 'Host');
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'RCB' });
+    const noTeamParticipantConn = connectUser(room, 'observer-2', 'NoTeamUser');
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+
+    const specConn = connectUser(room, 'late-1', 'LateUser');
+    assert.equal(room.state.participants['late-1'].role, 'SPECTATOR');
+
+    const spectatorBlocked: ClientMessage[] = [
+      { type: 'CLAIM_TEAM', teamCode: 'CSK' },
+      { type: 'UNCLAIM_TEAM' },
+      { type: 'TOGGLE_READY' },
+      { type: 'VOTE_SKIP' },
+      { type: 'VOTE_NEXT_SET', setCode: 'BAT1' },
+    ];
+    for (const msg of spectatorBlocked) {
+      const before = specConn.messages.length;
+      room.handleMessage(makeSender('late-1'), msg);
+      assert.ok(specConn.messages.length > before, `Expected fresh error for ${msg.type}`);
+      assert.equal((lastError(specConn) as any)?.code, 'SPECTATOR_READ_ONLY', `Expected SPECTATOR_READ_ONLY for ${msg.type}`);
+    }
+
+    // Participant with no team also blocked from bidding & voting
+    for (const msg of [{ type: 'VOTE_SKIP' }, { type: 'VOTE_NEXT_SET', setCode: 'BAT1' }] as ClientMessage[]) {
+      const before = noTeamParticipantConn.messages.length;
+      room.handleMessage(makeSender('observer-2'), msg);
+      assert.ok(noTeamParticipantConn.messages.length > before);
+      assert.equal((lastError(noTeamParticipantConn) as any)?.code, 'NO_TEAM_CLAIMED');
+    }
+
+    room.handleMessage(makeSender('late-1'), {
+      type: 'PLACE_BID',
+      amountLakhs: room.state.currentLot!.player.auction.basePriceLakhs,
+      lotNumber: room.state.currentLot!.lotNumber,
+    });
+    const bidErr = lastError(specConn);
+    assert.equal(bidErr?.type, 'BID_REJECTED');
+    assert.equal((bidErr as any).code, 'SPECTATOR_READ_ONLY');
+
+    // Spectators are excluded from active-match auto-resume lookups
+    assert.equal(manager.findOngoingRoomForUser('late-1'), undefined);
+    assert.equal(manager.findOngoingRoomForUser('host-1')?.state.roomCode, 'XI-1003');
+  });
+
+  test('START_AUCTION requires >= 1 claimed team and enforces team claim exclusivity', () => {
+    const room = manager.createRoom('host-1', 'XI-1004');
+    const hostConn = connectUser(room, 'host-1', 'Host');
+    const u2Conn = connectUser(room, 'user-2', 'User2');
+
+    // Cannot start with 0 teams
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+    assert.equal((lastError(hostConn) as any)?.code, 'NEED_CLAIMED_TEAM');
+    assert.equal(room.state.phase, 'LOBBY');
+
+    // Invalid team rejected
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'INVALID' });
+    assert.equal((lastError(hostConn) as any)?.code, 'INVALID_TEAM');
+
+    // Host claims CSK; User2 cannot steal CSK
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('user-2'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    assert.equal((lastError(u2Conn) as any)?.code, 'TEAM_ALREADY_CLAIMED');
+    assert.equal(room.state.teamAssignments['CSK'], 'host-1');
+
+    // Claiming another team switches teams instead of giving 2 teams to 1 user
+    room.handleMessage(makeSender('user-2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.handleMessage(makeSender('user-2'), { type: 'CLAIM_TEAM', teamCode: 'KKR' });
+    assert.equal(room.state.teamAssignments['MI'], undefined);
+    assert.equal(room.state.teamAssignments['KKR'], 'user-2');
+
+    // Start succeeds with claimed teams
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+    assert.equal(room.state.phase, 'AUCTION');
+
+    // Cannot claim or unclaim once auction started
+    room.handleMessage(makeSender('user-2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    assert.equal((lastError(u2Conn) as any)?.code, 'LOBBY_ONLY');
+    room.handleMessage(makeSender('user-2'), { type: 'UNCLAIM_TEAM' });
+    assert.equal((lastError(u2Conn) as any)?.code, 'LOBBY_ONLY');
+  });
+
+  test('enforces maximum 20 connections per room', () => {
+    const room = manager.createRoom('host-1', 'XI-1020');
+    connectUser(room, 'host-1', 'Host');
+
+    for (let i = 2; i <= ROOM_CONFIG_LIMITS.MAX_ROOM_CONNECTIONS; i++) {
+      connectUser(room, `user-${i}`, `User${i}`);
+    }
+    assert.equal(room.getConnectionCount(), 20);
+
+    const overflowConn = createMockConn('user-21');
+    const admitted = room.addConnection('user-21', overflowConn);
+    assert.equal(admitted, false);
+    assert.equal((lastError(overflowConn) as any)?.code, 'ROOM_FULL');
+    assert.equal(overflowConn.closedWith[0]?.code, 4003);
+  });
+
+  test('synchronous bidding enforces opening base price, increments, self-bid, pause, expiry, concurrent race, squad size, overseas cap, and dynamic reserve purse', () => {
+    const room = manager.createRoom(
+      'host-1',
+      'XI-1005',
+      {
+        startingPurseCr: 20, // 2000 Lakhs
+        minSquadSize: 3,
+        maxSquadSize: 3,
+        maxOverseas: 1,
+        bidTimerSeconds: 15,
+      },
+      { celebrationDelayMs: 0 }
+    );
+
+    const hConn = connectUser(room, 'host-1', 'Host');
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+
+    const bConn = connectUser(room, 'user-b', 'UserB');
+    room.handleMessage(makeSender('user-b'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+
+    const noTeamConn = connectUser(room, 'no-team', 'NoTeam');
+
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+    const lot1 = room.state.currentLot!;
+    const base = lot1.player.auction.basePriceLakhs;
+
+    // 1. No-team participant cannot bid
+    room.handleMessage(makeSender('no-team'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(noTeamConn) as any)?.code, 'NO_TEAM_CLAIMED');
+
+    // 2. Opening bid must match base price (not base + 25)
+    room.handleMessage(makeSender('host-1'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(hConn) as any)?.code, 'OPENING_BID_MUST_EQUAL_BASE');
+
+    // 3. Concurrent opening bids at exact base: first wins, second rejected synchronously as OUTBID
+    room.handleMessage(makeSender('host-1'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: lot1.lotNumber });
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: lot1.lotNumber });
+    assert.equal(lot1.highestBidderId, 'host-1');
+    assert.equal((lastError(bConn) as any)?.code, 'OUTBID');
+
+    // 4. Cannot outbid yourself
+    room.handleMessage(makeSender('host-1'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(hConn) as any)?.code, 'ALREADY_LEADING');
+
+    // 5. Invalid increment (+15) rejected
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 15, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(bConn) as any)?.code, 'INVALID_INCREMENT');
+
+    // 6. Stale lot number rejected
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber + 5 });
+    assert.equal((lastError(bConn) as any)?.code, 'STALE_LOT');
+
+    // 7. Pause blocks bidding, resume allows bidding
+    room.handleMessage(makeSender('host-1'), { type: 'PAUSE_AUCTION' });
+    assert.equal(room.state.isPaused, true);
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(bConn) as any)?.code, 'AUCTION_PAUSED');
+    room.handleMessage(makeSender('host-1'), { type: 'RESUME_AUCTION' });
+    assert.equal(room.state.isPaused, false);
+
+    // 8. Reserve purse violation (purse=2000, minSquad=3, current=0 -> 2 remaining slots * MIN_PLAYER_BASE_PRICE_LAKHS)
+    const maxLegalBid = 2000 - 2 * MIN_PLAYER_BASE_PRICE_LAKHS;
+    // Push bid legally or test direct high jump? Validate reserve by lowering MI's purse in test to simulate tight reserve boundary
+    room.state.teamRosters['MI'].purseRemainingLakhs = base + 25 + MIN_PLAYER_BASE_PRICE_LAKHS; // leaves < 2 * MIN_PLAYER_BASE_PRICE_LAKHS after winning
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(bConn) as any)?.code, 'RESERVE_PURSE_REQUIRED');
+    assert.ok(maxLegalBid < 2000);
+
+    // Restore purse and check expired timer rejection
+    room.state.teamRosters['MI'].purseRemainingLakhs = 2000;
+    lot1.lotEndsAt = Date.now() - 10;
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(bConn) as any)?.code, 'LOT_EXPIRED');
+
+    // Restore timer, verify overseas limit + squad limit
+    lot1.lotEndsAt = Date.now() + 10_000;
+    lot1.player = { ...lot1.player, country: 'Australia', isOverseas: false }; // also verify country fallback
+    room.state.teamRosters['MI'].players = [
+      { player: { ...lot1.player, id: 'os-1', isOverseas: true, country: 'Australia' }, priceLakhs: 100 },
+    ];
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(bConn) as any)?.code, 'OVERSEAS_LIMIT');
+
+    // Set squad full -> verify SQUAD_FULL even for Indian player
+    lot1.player = { ...lot1.player, country: 'India', isOverseas: false };
+    room.state.teamRosters['MI'].players = [
+      { player: { ...lot1.player, id: 'in-1' }, priceLakhs: 100 },
+      { player: { ...lot1.player, id: 'in-2' }, priceLakhs: 100 },
+      { player: { ...lot1.player, id: 'in-3' }, priceLakhs: 100 },
+    ];
+    room.handleMessage(makeSender('user-b'), { type: 'PLACE_BID', amountLakhs: base + 25, lotNumber: lot1.lotNumber });
+    assert.equal((lastError(bConn) as any)?.code, 'SQUAD_FULL');
+  });
+
+  test('handles duplicate tabs, reconnect seat preservation, host migration, reset, and idle cleanup', () => {
+    const room = manager.createRoom('host-1', 'XI-1006', undefined, {
+      celebrationDelayMs: 5000,
+    });
+    const hostTab1 = connectUser(room, 'host-1', 'Host');
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+
+    const p2Conn = connectUser(room, 'user-2', 'User2');
+    room.handleMessage(makeSender('user-2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+
+    // Open duplicate tab for host-1 -> tab1 replaced with 4001; closing tab1 must NOT affect tab2!
+    const hostTab2 = createMockConn('host-1');
+    room.addConnection('host-1', hostTab2);
+    assert.equal(hostTab1.closedWith[0]?.code, 4001);
+    room.handleSocketDisconnect('host-1', hostTab1);
+    assert.equal(room.state.participants['host-1'].connected, true);
+
+    // Start auction and have host explicitly leave -> host migrates immediately to user-2
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+    room.handleMessage(makeSender('host-1'), { type: 'LEAVE_ROOM' });
+    assert.equal(room.state.hostId, 'user-2');
+    assert.equal(room.state.participants['user-2'].isHost, true);
+    assert.equal(room.state.participants['user-2'].role, 'HOST');
+    assert.ok(p2Conn.messages.some((m) => m.type === 'HOST_CHANGED' && m.newHostId === 'user-2'));
+
+    // Host resets auction back to lobby; add spectator first to ensure spectators are pruned on reset
+    connectUser(room, 'spec-tmp', 'SpecTmp');
+    assert.equal(room.state.participants['spec-tmp'].role, 'SPECTATOR');
+    room.handleMessage(makeSender('user-2'), { type: 'RESET_AUCTION' });
+    assert.equal(room.state.phase, 'LOBBY');
+    assert.equal(room.state.participants['spec-tmp'], undefined);
+    assert.equal(room.state.teamAssignments['MI'], 'user-2');
+
+    // Idle room sweep discards expired rooms once all connections are closed
+    room.handleSocketDisconnect('user-2', p2Conn);
+    room.handleSocketDisconnect('spec-tmp');
+    room.lastActivityAt = Date.now() - 30 * 60 * 1000;
+    manager.sweepIdleRooms(Date.now());
+    assert.equal(manager.getRoomByCode('XI-1006'), undefined);
+  });
+
+  test('validator rejects oversized payloads, malformed JSON, and out-of-range configs', () => {
+    const badJson = parseAndValidateClientMessage('{bad json');
+    assert.equal(badJson.ok, false);
+    if (!badJson.ok) assert.equal(badJson.code, 'MALFORMED_JSON');
+
+    const hugePayload = JSON.stringify({ type: 'JOIN_ROOM', roomCode: 'XI-1', user: { username: 'A'.repeat(20_000) } });
+    const tooBig = parseAndValidateClientMessage(hugePayload);
+    assert.equal(tooBig.ok, false);
+    if (!tooBig.ok) assert.equal(tooBig.code, 'PAYLOAD_TOO_LARGE');
+
+    const badCfg = validatePartialConfig({ maxSquadSize: 99, bidTimerSeconds: 1, maxOverseas: 50 });
+    assert.equal(badCfg.ok, false);
+  });
+
+  test('FORCE_SKIP_LOT unblocks host when opponent disconnects past grace or is AFK in lot, while protecting active players', async () => {
+    const room = manager.createRoom(
+      'host-1',
+      'XI-AFK1',
+      { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 10, maxSquadSize: 10, maxOverseas: 4 },
+      { uncontestedSkipGraceMs: 45, lotAfkGraceMs: 45, celebrationDelayMs: 0 }
+    );
+    const hConn = connectUser(room, 'host-1', 'Host');
+    room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    const afkConn = connectUser(room, 'afk-2', 'AfkOwner');
+    room.handleMessage(makeSender('afk-2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+
+    room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
+    const lot1 = room.state.currentLot!;
+    const base = lot1.player.auction.basePriceLakhs;
+
+    // 1. Inside initial AFK grace window: host cannot unilaterally skip Lot 1
+    room.handleMessage(makeSender('host-1'), { type: 'FORCE_SKIP_LOT' });
+    assert.equal((lastError(hConn) as any)?.code, 'OTHERS_STILL_ACTIVE');
+
+    // 2. Disconnected past grace period -> no longer blocks host FORCE_SKIP_LOT
+    room.handleSocketDisconnect('afk-2', afkConn);
+    await new Promise((r) => setTimeout(r, 60));
+    room.handleMessage(makeSender('host-1'), { type: 'FORCE_SKIP_LOT' });
+    assert.equal(room.state.soldLog.length, 1);
+
+    // Next lot started cleanly (celebrationDelayMs=0 -> synchronous or microtask? Wait startLot runs via setTimeout(0))
+    await new Promise((r) => setTimeout(r, 20));
+    const lot2 = room.state.currentLot!;
+    assert.equal(lot2.lotNumber, 2);
+
+    // 3. Reconnect afk-2 as connected owner who does NOT act on Lot 2 past lotAfkGraceMs -> unblocks FORCE_SKIP_LOT!
+    room.addConnection('afk-2', afkConn);
+    room.handleMessage(makeSender('afk-2'), { type: 'JOIN_ROOM', roomCode: 'XI-AFK1', user: { id: 'afk-2', username: 'AfkOwner' } });
+    await new Promise((r) => setTimeout(r, 60));
+    room.handleMessage(makeSender('host-1'), { type: 'FORCE_SKIP_LOT' });
+    assert.equal(room.state.soldLog.length, 2);
+
+    // 4. On Lot 3, if opponent DOES act (places bid) and Host outbids them, opponent remains protected past lotAfkGraceMs
+    await new Promise((r) => setTimeout(r, 20));
+    const lot3 = room.state.currentLot!;
+    assert.equal(lot3.lotNumber, 3);
+    room.handleMessage(makeSender('afk-2'), {
+      type: 'PLACE_BID',
+      amountLakhs: lot3.player.auction.basePriceLakhs,
+      lotNumber: lot3.lotNumber,
+    });
+    room.handleMessage(makeSender('host-1'), {
+      type: 'PLACE_BID',
+      amountLakhs: lot3.player.auction.basePriceLakhs + 25,
+      lotNumber: lot3.lotNumber,
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    room.handleMessage(makeSender('host-1'), { type: 'FORCE_SKIP_LOT' });
+    assert.equal((lastError(hConn) as any)?.code, 'OTHERS_STILL_ACTIVE');
+    assert.ok(base > 0);
+  });
+
+  test('end-to-end HTTP + real WebSocket server handles room creation, unknown rooms, bidding, SOLD, and consistency', async () => {
+    const { server: httpServer, wss } = createAuctionHttpServer();
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const wsBase = `ws://127.0.0.1:${addr.port}`;
+
+    try {
+      // Authenticate two distinct real guests
+      const hostAuth = await httpRequest(httpServer, 'POST', '/api/auth/guest', {
+        guestId: 'gst_testhost0001',
+        guestSecret: 'a'.repeat(40),
+        displayName: 'RealHost',
+      });
+      assert.equal(hostAuth.status, 201);
+      const hostToken = hostAuth.data.token as string;
+      const hostId = hostAuth.data.user.userId as string;
+
+      const guestAuth = await httpRequest(httpServer, 'POST', '/api/auth/guest', {
+        guestId: 'gst_testguest002',
+        guestSecret: 'b'.repeat(40),
+        displayName: 'RealGuest',
+      });
+      assert.equal(guestAuth.status, 201);
+      const guestToken = guestAuth.data.token as string;
+
+      // Unknown room HTTP + WS check (must NOT create phantom room)
+      const missingRes = await httpRequest(httpServer, 'GET', '/api/rooms/XI-NOPE', undefined, hostToken);
+      assert.equal(missingRes.status, 404);
+
+      const phantomClient = new WsTestClient(`${wsBase}/api/ws?roomCode=XI-NOPE`);
+      const closed = await phantomClient.waitForClose();
+      assert.equal(closed.code, 4004);
+      assert.equal(manager.getRoomByCode('XI-NOPE'), undefined);
+
+      // Authoritative POST /api/rooms creation (ignores forged hostId in body)
+      const createRes = await httpRequest(
+        httpServer,
+        'POST',
+        '/api/rooms',
+        {
+          hostId: 'forged-other-user',
+          config: { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 2, maxSquadSize: 2, maxOverseas: 1 },
+        },
+        hostToken
+      );
+      assert.equal(createRes.status, 200);
+      assert.equal(createRes.data.state.hostId, hostId);
+      const code = createRes.data.roomCode as string;
+      assert.ok(code);
+
+      const hostWs = new WsTestClient(`${wsBase}/api/ws?roomCode=${code}`);
+      const guestWs = new WsTestClient(`${wsBase}/api/ws?roomCode=${code}`);
+      await Promise.all([hostWs.waitForOpen(), guestWs.waitForOpen()]);
+
+      hostWs.send({ type: 'AUTH', token: hostToken });
+      await hostWs.nextMessage((m) => m.type === 'AUTH_OK');
+      guestWs.send({ type: 'AUTH', token: guestToken });
+      await guestWs.nextMessage((m) => m.type === 'AUTH_OK');
+
+      hostWs.send({ type: 'JOIN_ROOM', roomCode: code, user: { id: 'ignored-forged', username: 'RealHost' } });
+      await hostWs.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT');
+      guestWs.send({ type: 'JOIN_ROOM', roomCode: code, user: { id: 'ignored-forged-2', username: 'RealGuest' } });
+      await guestWs.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT');
+
+      // Malformed WS message does not crash connection
+      hostWs.ws.send('not-json');
+      const errMsg = await hostWs.nextMessage((m) => m.type === 'ERROR');
+      assert.equal((errMsg as any).code, 'MALFORMED_JSON');
+
+      // Claim teams and start auction
+      hostWs.send({ type: 'CLAIM_TEAM', teamCode: 'CSK' });
+      guestWs.send({ type: 'CLAIM_TEAM', teamCode: 'MI' });
+      await hostWs.nextMessage((m) => m.type === 'TEAM_CLAIMED');
+      await guestWs.nextMessage((m) => m.type === 'TEAM_CLAIMED');
+
+      // Forged host command from guest rejected over live WS
+      guestWs.send({ type: 'START_AUCTION' });
+      const deniedMsg = await guestWs.nextMessage((m) => m.type === 'ERROR');
+      assert.equal((deniedMsg as any).code, 'HOST_ONLY');
+
+      hostWs.send({ type: 'START_AUCTION' });
+      const snapStart = await hostWs.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
+      assert.equal(snapStart.type, 'ROOM_STATE_SNAPSHOT');
+      const lot1 = snapStart.state.currentLot!;
+      const base = lot1.player.auction.basePriceLakhs;
+
+      // Host places valid opening bid at base; even if guest disconnects briefly (refresh mid-lot), host cannot hammer unilaterally via FORCE_SKIP_LOT
+      hostWs.send({ type: 'PLACE_BID', amountLakhs: base, lotNumber: lot1.lotNumber });
+      await hostWs.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
+      await guestWs.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
+
+      hostWs.send({ type: 'FORCE_SKIP_LOT' });
+      const stillActiveErr = await hostWs.nextMessage((m) => m.type === 'ERROR');
+      assert.equal((stillActiveErr as any).code, 'OTHERS_STILL_ACTIVE');
+
+      hostWs.send({ type: 'VOTE_SKIP' });
+      const holdingErr = await hostWs.nextMessage((m) => m.type === 'ERROR');
+      assert.equal((holdingErr as any).code, 'HOLDING_HIGHEST_BID');
+
+      // Guest passes via VOTE_SKIP -> Lot 1 sells to CSK (Host)
+      guestWs.send({ type: 'VOTE_SKIP' });
+      const soldHost = await hostWs.nextMessage((m) => m.type === 'LOT_SOLD');
+      const soldGuest = await guestWs.nextMessage((m) => m.type === 'LOT_SOLD');
+      assert.equal(soldHost.type, 'LOT_SOLD');
+      assert.equal(soldGuest.type, 'LOT_SOLD');
+      assert.equal((soldHost as any).winnerId, hostId);
+
+      const afterSnap = await hostWs.nextMessage(
+        (m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.teamRosters['CSK'].players.length === 1
+      );
+      assert.equal((afterSnap as any).state.teamRosters['CSK'].purseRemainingLakhs, 10000 - base);
+
+      // Verify /api/user/active-match uses verified token identity (guest's active auction)
+      const matchRes = await httpRequest(httpServer, 'GET', '/api/user/active-match', undefined, guestToken);
+      assert.equal(matchRes.status, 200);
+      assert.equal(matchRes.data.hasActiveMatch, true);
+      assert.equal(matchRes.data.roomCode, code);
+
+      hostWs.close();
+      guestWs.close();
+    } finally {
+      wss.close();
+      httpServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  });
+});

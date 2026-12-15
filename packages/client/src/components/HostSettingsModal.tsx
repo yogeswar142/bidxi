@@ -18,6 +18,8 @@ interface HostSettingsModalProps {
   currentLotSet?: string | null;
   queuedNextSet?: string | null;
   upcomingSets?: string[];
+  remainingSetCounts?: Record<string, number>;
+  roomPhase?: 'LOBBY' | 'AUCTION' | 'COMPLETED';
   onSelectNextSet: (setCode: string) => void;
   currentLotIndex?: number;
   auctionLots?: Player[];
@@ -31,6 +33,8 @@ export const HostSettingsModal: React.FC<HostSettingsModalProps> = ({
   currentLotSet,
   queuedNextSet,
   upcomingSets,
+  remainingSetCounts: authoritativeRemainingCounts,
+  roomPhase,
   onSelectNextSet,
   currentLotIndex = 0,
   auctionLots = [],
@@ -41,18 +45,17 @@ export const HostSettingsModal: React.FC<HostSettingsModalProps> = ({
   if (!isOpen) return null;
 
   // Active ongoing set (from the current lot)
-  const ongoingSetCode = currentLotSet || (auctionLots[currentLotIndex]?.auctionSet) || null;
+  const ongoingSetCode = currentLotSet || (roomPhase !== 'LOBBY' ? auctionLots[currentLotIndex]?.auctionSet : null) || null;
 
-  // 1. Calculate remaining players per set from upcoming lots (from nextLotIndex onward)
-  const remainingLots = auctionLots.length > 0
-    ? auctionLots.slice(currentLotIndex + 1)
-    : [];
-
-  const remainingSetCounts: Record<string, number> = {};
-  for (const p of remainingLots) {
-    const code = p.auctionSet || 'ACCEL';
-    remainingSetCounts[code] = (remainingSetCounts[code] || 0) + 1;
+  // 1. Calculate remaining players per set (preferring authoritative server counts)
+  const fallbackSetCounts: Record<string, number> = {};
+  if (!authoritativeRemainingCounts && auctionLots.length > 0) {
+    for (const p of auctionLots.slice(currentLotIndex + 1)) {
+      const code = p.auctionSet || 'ACCEL';
+      fallbackSetCounts[code] = (fallbackSetCounts[code] || 0) + 1;
+    }
   }
+  const remainingSetCounts = authoritativeRemainingCounts || fallbackSetCounts;
 
   // 2. Filter available sets: unstarted & unfinished ONLY, excluding the ongoing set!
   // If the server provides authoritative upcomingSets, use that; otherwise fallback to remaining counts
@@ -181,7 +184,11 @@ export const HostSettingsModal: React.FC<HostSettingsModalProps> = ({
               Select which unstarted/unfinished set will enter the auction stage immediately after the current set finishes:
             </p>
 
-            {eligibleSets.length === 0 ? (
+            {roomPhase === 'LOBBY' ? (
+              <div className={styles.emptySetsNotice}>
+                Next-set queue selection unlocks once the live auction starts.
+              </div>
+            ) : eligibleSets.length === 0 ? (
               <div className={styles.emptySetsNotice}>
                 No remaining unstarted sets in this auction. Current sequence will conclude naturally.
               </div>

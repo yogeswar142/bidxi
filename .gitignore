@@ -2,6 +2,8 @@ node_modules/
 dist/
 packages/server/dist-node/
 .env
+.env.*
+deploy-env/
 .dev.vars
 .wrangler/
 .vercel/

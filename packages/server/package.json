@@ -7,16 +7,22 @@
     "dev:local": "npx tsx src/dev-server.ts",
     "build": "tsc --noEmit",
     "build:node": "tsc -p tsconfig.node.json",
+    "test": "npx tsx --test test/RoomManager.test.ts test/Auth.test.ts test/RoomsPersistence.test.ts",
     "start": "node dist-node/dev-server.js",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@ipl-mock-auction/shared": "workspace:*",
+    "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.7",
+    "jsonwebtoken": "^9.0.3",
+    "mongodb": "^7.10.0",
     "ws": "^8.22.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240405.0",
+    "@types/bcryptjs": "^3.0.0",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.12.7",
     "@types/ws": "^8.18.2",
     "typescript": "^5.4.5"

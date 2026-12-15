@@ -1,4 +1,6 @@
 import { DiscordSDK, DiscordSDKMock } from '@discord/embedded-app-sdk';
+import { AuthUserProfile, UserAccountType } from '@ipl-mock-auction/shared';
+import { setDiscordSessionToken } from '../auth/authClient';
 
 const clientId = import.meta.env.VITE_DISCORD_CLIENT_ID || '1559598149952217168';
 
@@ -11,8 +13,6 @@ let discordSdkInstance: DiscordSDK | DiscordSDKMock;
 if (isEmbedded) {
   discordSdkInstance = new DiscordSDK(clientId);
 } else {
-  // Graceful browser fallback for local UI development outside Discord iframe
-  console.warn('Running outside Discord iframe - using mock SDK for local layout preview');
   discordSdkInstance = new DiscordSDKMock(clientId, null, null, null);
 }
 
@@ -25,11 +25,27 @@ export interface AuthenticatedUser {
   discriminator: string;
   avatar?: string | null;
   global_name?: string | null;
+  accountType?: UserAccountType;
+  handle?: string | null;
+  guestExpiresAt?: string | null;
 }
 
-let authPromise: Promise<{ auth: any; user: AuthenticatedUser }> | null = null;
+let authPromise: Promise<{ auth: any; user: AuthenticatedUser; sessionToken: string }> | null = null;
 
-export async function setupDiscordSdk(): Promise<{ auth: any; user: AuthenticatedUser }> {
+/**
+ * Inside Discord Activity iframe ONLY: exchanges one-time Discord OAuth code on the backend,
+ * receives server-verified Discord profile from `/users/@me` and signed JWT `sessionToken`,
+ * and finishes Discord SDK `authenticate`.
+ */
+export async function setupDiscordSdk(): Promise<{
+  auth: any;
+  user: AuthenticatedUser;
+  sessionToken: string;
+}> {
+  if (!isEmbedded) {
+    throw new Error('setupDiscordSdk should only run inside an embedded Discord Activity iframe.');
+  }
+
   if (authPromise) {
     return authPromise;
   }
@@ -38,56 +54,6 @@ export async function setupDiscordSdk(): Promise<{ auth: any; user: Authenticate
     try {
       await discordSdk.ready();
 
-      if (!isEmbedded) {
-        const isLocal =
-          window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        if (isLocal) {
-          return {
-            auth: { access_token: 'mock_token' },
-            user: {
-              id: 'mock-user-123',
-              username: 'LocalDevPlayer',
-              discriminator: '0000',
-              avatar: null,
-              global_name: 'Local Dev Player',
-            },
-          };
-        }
-
-        // On deployed standalone website (outside Discord iframe), assign a persistent per-browser guest identity
-        // so multiple players visiting the website do not collide on a shared userId.
-        const storageKey = 'bidxi_web_guest_user';
-        let guestUser: AuthenticatedUser | null = null;
-        try {
-          const cached = localStorage.getItem(storageKey);
-          if (cached) guestUser = JSON.parse(cached) as AuthenticatedUser;
-        } catch {
-          // Ignore storage errors in restricted contexts
-        }
-
-        if (!guestUser || !guestUser.id) {
-          const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-          guestUser = {
-            id: `web-${Date.now().toString(36)}-${suffix}`,
-            username: `Manager_${suffix}`,
-            discriminator: '0000',
-            avatar: null,
-            global_name: `Manager ${suffix}`,
-          };
-          try {
-            localStorage.setItem(storageKey, JSON.stringify(guestUser));
-          } catch {
-            // Ignore storage errors
-          }
-        }
-
-        return {
-          auth: { access_token: 'web_guest_token' },
-          user: guestUser,
-        };
-      }
-
-      // 1. Authorize with Discord client to retrieve one-time code
       const { code } = await discordSdk.commands.authorize({
         client_id: clientId,
         response_type: 'code',
@@ -96,7 +62,6 @@ export async function setupDiscordSdk(): Promise<{ auth: any; user: Authenticate
         scope: ['identify', 'guilds', 'applications.commands'],
       });
 
-      // 2. Exchange code with our authoritative Cloudflare Worker backend
       const response = await fetch('/api/token', {
         method: 'POST',
         headers: {
@@ -106,23 +71,41 @@ export async function setupDiscordSdk(): Promise<{ auth: any; user: Authenticate
       });
 
       if (!response.ok) {
-        throw new Error(`Token exchange failed with status ${response.status}`);
+        throw new Error(`Discord authentication failed (status ${response.status})`);
       }
 
-      const { access_token } = await response.json();
+      const payload = (await response.json()) as {
+        access_token: string;
+        sessionToken: string;
+        expiresAt: number;
+        user: AuthUserProfile;
+      };
 
-      // 3. Authenticate with Discord client using the backend-provided access_token
-      const auth = await discordSdk.commands.authenticate({ access_token });
+      const auth = await discordSdk.commands.authenticate({ access_token: payload.access_token });
       if (!auth) {
         throw new Error('Discord SDK authenticate command returned null');
       }
 
+      setDiscordSessionToken(payload.sessionToken, payload.expiresAt);
+
+      // Authoritative identity comes strictly from the server-verified `/users/@me` profile
+      const verifiedUser: AuthenticatedUser = {
+        id: payload.user.userId,
+        username: payload.user.username || payload.user.displayName,
+        discriminator: '0000',
+        avatar: payload.user.avatarUrl || null,
+        global_name: payload.user.displayName,
+        accountType: 'discord',
+        handle: payload.user.username,
+      };
+
       return {
         auth,
-        user: auth.user,
+        user: verifiedUser,
+        sessionToken: payload.sessionToken,
       };
     } catch (e) {
-      authPromise = null; // Clear so subsequent attempts or reloads can retry cleanly
+      authPromise = null;
       throw e;
     }
   })();

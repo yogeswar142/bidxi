@@ -10,5 +10,12 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/dev-server.ts", "src/rooms/**/*", "src/discord/**/*"]
+  "include": [
+    "src/dev-server.ts",
+    "src/auth/**/*",
+    "src/db/**/*",
+    "src/rooms/**/*",
+    "src/discord/**/*",
+    "src/validation/**/*"
+  ]
 }

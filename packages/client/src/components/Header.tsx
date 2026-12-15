@@ -1,6 +1,7 @@
 import React from 'react';
 import styles from './Header.module.css';
 import { AuthenticatedUser } from '../discord/sdk';
+import { RoomState } from '@ipl-mock-auction/shared';
 import { useAudio } from '../utils/useAudio';
 import { IconExit, IconSettings, IconVolumeMute, IconVolumeOn } from './icons/BidIcons';
 
@@ -15,6 +16,7 @@ interface HeaderProps {
   isPracticeAuction?: boolean;
   onLeaveAuction?: () => void;
   isHost?: boolean;
+  roomPhase?: RoomState['phase'];
   onOpenHostSettings?: () => void;
 }
 
@@ -27,6 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
   isPracticeAuction = false,
   onLeaveAuction,
   isHost = false,
+  roomPhase,
   onOpenHostSettings,
 }) => {
   const { volume, isMuted, toggleMute } = useAudio();
@@ -69,14 +72,16 @@ export const Header: React.FC<HeaderProps> = ({
               <span className={styles.tabFull}>TEAMS</span>
               <span className={styles.tabShort}>TEAMS</span>
             </button>
-            <button
-              type="button"
-              className={`${styles.navTab} ${activeScreen === 'AUCTION' ? styles.navTabActive : ''}`}
-              onClick={() => onScreenChange('AUCTION')}
-            >
-              <span className={styles.tabFull}>AUCTION</span>
-              <span className={styles.tabShort}>AUCTION</span>
-            </button>
+            {roomPhase !== 'LOBBY' && (
+              <button
+                type="button"
+                className={`${styles.navTab} ${activeScreen === 'AUCTION' ? styles.navTabActive : ''}`}
+                onClick={() => onScreenChange('AUCTION')}
+              >
+                <span className={styles.tabFull}>AUCTION</span>
+                <span className={styles.tabShort}>AUCTION</span>
+              </button>
+            )}
             <button
               type="button"
               className={`${styles.navTab} ${activeScreen === 'SQUAD_PITCH' ? styles.navTabActive : ''}`}
@@ -120,7 +125,11 @@ export const Header: React.FC<HeaderProps> = ({
         <div className={styles.userCard}>
           {user?.avatar ? (
             <img
-              src={`https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`}
+              src={
+                user.avatar.startsWith('http')
+                  ? user.avatar
+                  : `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`
+              }
               alt="Avatar"
               className={styles.avatar}
             />
@@ -131,7 +140,9 @@ export const Header: React.FC<HeaderProps> = ({
           )}
           <div className={styles.userInfo}>
             <div className={styles.userName}>{user?.global_name || user?.username || 'Owner'}</div>
-            <div className={styles.userTag}>@{user?.username || 'bidxi'}</div>
+            <div className={styles.userTag}>
+              {user?.handle ? `@${user.handle}` : user?.accountType === 'guest' ? 'GUEST PASS' : `@${user?.username || 'bidxi'}`}
+            </div>
           </div>
         </div>
       </div>

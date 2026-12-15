@@ -1,4 +1,5 @@
 export * from './types/player';
+export * from './types/auth';
 export * from './types/protocol';
 export {
   type AuctionSetDefinition,
@@ -11,5 +12,9 @@ export {
 
 import rawPlayers from './data/players.json';
 import { Player } from './types/player';
+import { getLowestBasePriceLakhs } from './rules/bidding';
 
 export const CANONICAL_PLAYERS: Player[] = rawPlayers as Player[];
+export const MIN_PLAYER_BASE_PRICE_LAKHS: number = getLowestBasePriceLakhs(CANONICAL_PLAYERS);
+
+export * from './rules/bidding';

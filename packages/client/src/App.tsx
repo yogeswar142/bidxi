@@ -3,7 +3,8 @@ import { setupDiscordSdk, discordSdk, isRunningInDiscord, AuthenticatedUser } fr
 import { CANONICAL_PLAYERS } from './data/players';
 import { Header, ActiveScreen } from './components/Header';
 import { OpeningScreen } from './components/OpeningScreen';
-import { HomeLobby, RoomConfigDraft } from './components/HomeLobby';
+import { AuthEntryScreen } from './components/AuthEntryScreen';
+import { HomeLobby, RoomConfigDraft, ActiveMatchPrompt } from './components/HomeLobby';
 import { AuctionStage } from './components/AuctionStage';
 import { LobbyView } from './components/LobbyView';
 import { SquadPitchView } from './components/SquadPitchView';
@@ -11,9 +12,35 @@ import { HostSettingsModal } from './components/HostSettingsModal';
 import { IconAlert, IconArrowRight, IconClose } from './components/icons/BidIcons';
 
 import { RoomClient } from './ws/roomClient';
-import { RoomState } from '@ipl-mock-auction/shared';
+import { AuthSessionResponse, RoomState } from '@ipl-mock-auction/shared';
+import {
+  authenticatedFetch,
+  logoutWebsiteSession,
+  profileToAuthenticatedUser,
+  restoreWebsiteSession,
+  upgradeGuestAccount,
+} from './auth/authClient';
 import { getPastAuctions, savePastAuction, PastAuctionRecord } from './utils/pastAuctions';
 import { audioManager } from './utils/audioManager';
+
+const SESSION_ACTIVE_ROOM_KEY = 'bidxi_active_room';
+
+function saveActiveRoomMarker(roomCode: string | null) {
+  try {
+    if (roomCode) sessionStorage.setItem(SESSION_ACTIVE_ROOM_KEY, roomCode);
+    else sessionStorage.removeItem(SESSION_ACTIVE_ROOM_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getActiveRoomMarker(): string | null {
+  try {
+    return sessionStorage.getItem(SESSION_ACTIVE_ROOM_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export const App: React.FC = () => {
   const [loading, setLoading] = useState(true);
@@ -36,6 +63,7 @@ export const App: React.FC = () => {
 
   const [discardBanner, setDiscardBanner] = useState<string | null>(null);
   const [showHostSettingsModal, setShowHostSettingsModal] = useState<boolean>(false);
+  const [activeMatch, setActiveMatch] = useState<ActiveMatchPrompt | null>(null);
 
   useEffect(() => {
     if (!discardBanner) return;
@@ -43,8 +71,30 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [discardBanner]);
 
+  const refreshPastAuctions = async (uid?: string) => {
+    const localList = getPastAuctions(uid);
+    if (!uid) {
+      setPastAuctions(localList);
+      return;
+    }
+    try {
+      const res = await authenticatedFetch('/api/user/past-rooms');
+      if (!res.ok) {
+        setPastAuctions(localList);
+        return;
+      }
+      const data = await res.json();
+      const remoteList: PastAuctionRecord[] = Array.isArray(data?.rooms) ? data.rooms : [];
+      const seen = new Set(remoteList.map((r) => r.roomCode));
+      const merged = [...remoteList, ...localList.filter((r) => !seen.has(r.roomCode))].slice(0, 30);
+      setPastAuctions(merged);
+    } catch {
+      setPastAuctions(localList);
+    }
+  };
+
   useEffect(() => {
-    setPastAuctions(getPastAuctions(user?.id));
+    refreshPastAuctions(user?.id);
   }, [user]);
 
   // Background music lifecycle:
@@ -85,49 +135,80 @@ export const App: React.FC = () => {
     }
   }, [roomState, user]);
 
+  const fetchActiveMatch = async (): Promise<ActiveMatchPrompt | null> => {
+    try {
+      const res = await authenticatedFetch('/api/user/active-match');
+      if (!res.ok) {
+        setActiveMatch(null);
+        return null;
+      }
+      const data = await res.json();
+      if (data?.hasActiveMatch && data?.roomCode) {
+        const match: ActiveMatchPrompt = {
+          roomCode: data.roomCode,
+          phase: data.phase || 'LOBBY',
+        };
+        setActiveMatch(match);
+        return match;
+      }
+      setActiveMatch(null);
+      return null;
+    } catch (matchErr) {
+      console.warn('[AUTO-RECONNECT] Failed to query active match:', matchErr);
+      return null;
+    }
+  };
+
   useEffect(() => {
     async function init() {
       try {
         setLoading(true);
         setError(null);
 
-        const { user: authUser } = await setupDiscordSdk();
-        setUser(authUser);
+        if (isRunningInDiscord) {
+          const { user: authUser } = await setupDiscordSdk();
+          setUser(authUser);
 
-        if (discordSdk.channelId && discordSdk.guildId) {
-          try {
-            const channel = await discordSdk.commands.getChannel({ channel_id: discordSdk.channelId });
-            if (channel && channel.name) {
-              setChannelName(channel.name);
+          if (discordSdk.channelId && discordSdk.guildId) {
+            try {
+              const channel = await discordSdk.commands.getChannel({ channel_id: discordSdk.channelId });
+              if (channel && channel.name) {
+                setChannelName(channel.name);
+              }
+            } catch (e) {
+              console.warn('Channel fetch skipped or failed:', e);
+              setChannelName('Direct Channel / GDM');
             }
-          } catch (e) {
-            console.warn('Channel fetch skipped or failed:', e);
-            setChannelName('Direct Channel / GDM');
+          } else {
+            setChannelName('Direct Message / App Context');
           }
-        } else {
-          setChannelName(isRunningInDiscord ? 'Direct Message / App Context' : 'Local Browser Preview');
+
+          const match = await fetchActiveMatch();
+          if (match) {
+            setCurrentRoomCode(match.roomCode);
+            connectToRoom(match.roomCode, authUser);
+            setActiveScreen(match.phase === 'AUCTION' || match.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+          }
+          return;
         }
 
-        // Check if this user is part of an ongoing live match
-        try {
-          const res = await fetch(`/api/user/active-match?userId=${encodeURIComponent(authUser.id)}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (data.hasActiveMatch && data.roomCode) {
-              console.log('[AUTO-RECONNECT] Found ongoing live auction room:', data.roomCode);
-              setCurrentRoomCode(data.roomCode);
-              connectToRoom(data.roomCode, authUser);
-              setActiveScreen('AUCTION');
-              setLoading(false);
-              return;
-            }
+        // Website path: restore guest or account session using verified token / guest secret
+        setChannelName('Web Auction Arena');
+        const restored = await restoreWebsiteSession();
+        if (restored) {
+          const authUser = profileToAuthenticatedUser(restored.user);
+          setUser(authUser);
+          const match = await fetchActiveMatch();
+          const sameTabRoom = getActiveRoomMarker();
+          if (match && sameTabRoom === match.roomCode) {
+            setCurrentRoomCode(match.roomCode);
+            connectToRoom(match.roomCode, authUser);
+            setActiveScreen(match.phase === 'AUCTION' || match.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
           }
-        } catch (matchErr) {
-          console.warn('[AUTO-RECONNECT] Failed to query active match:', matchErr);
         }
       } catch (err: any) {
         console.error('Initialization error:', err);
-        setError(err.message || 'Failed to initialize Discord Activity');
+        setError(err.message || 'Failed to initialize BID XI');
       } finally {
         setLoading(false);
       }
@@ -136,6 +217,14 @@ export const App: React.FC = () => {
     init();
   }, []);
 
+  // Refresh active-room prompt & retained past rooms whenever returning to Home on an authenticated user
+  useEffect(() => {
+    if (user && activeScreen === 'HOME' && !roomClient) {
+      fetchActiveMatch();
+      refreshPastAuctions(user.id);
+    }
+  }, [user, activeScreen, roomClient]);
+
   // Connect to room when roomCode and user are ready
   const connectToRoom = (code: string, userOverride?: AuthenticatedUser, initialConfig?: RoomConfigDraft) => {
     const currentUser = userOverride || user;
@@ -143,6 +232,8 @@ export const App: React.FC = () => {
     if (roomClient) {
       roomClient.disconnect();
     }
+
+    saveActiveRoomMarker(code);
 
     const configPayload = initialConfig ? {
       startingPurseCr: initialConfig.startingPurseCr,
@@ -157,9 +248,7 @@ export const App: React.FC = () => {
       {
         id: currentUser.id,
         username: currentUser.global_name || currentUser.username || 'Manager',
-        avatarUrl: currentUser.avatar
-          ? `https://cdn.discordapp.com/avatars/${currentUser.id}/${currentUser.avatar}.png?size=64`
-          : undefined,
+        avatarUrl: currentUser.avatar || undefined,
       },
       {
         onConnected: () => {
@@ -183,10 +272,23 @@ export const App: React.FC = () => {
           } as RoomState));
         },
         onAuctionStarted: () => {
+          setRoomState((prev) => (prev ? { ...prev, phase: 'AUCTION' } : prev));
           setActiveScreen('AUCTION');
+        },
+        onError: (errMsg, code) => {
+          setDiscardBanner(errMsg);
+          if (code === 'ROOM_NOT_FOUND' || code === 'ROOM_FULL') {
+            saveActiveRoomMarker(null);
+            client.disconnect();
+            setRoomClient(null);
+            setRoomState(null);
+            setActiveScreen('HOME');
+          }
         },
         onRoomDiscarded: (reason) => {
           console.warn('[ROOM DISCARDED]', reason);
+          saveActiveRoomMarker(null);
+          setActiveMatch(null);
           setDiscardBanner(reason || 'The host left the lobby before the auction started. This room has been closed.');
           setRoomClient(null);
           setRoomState(null);
@@ -200,23 +302,104 @@ export const App: React.FC = () => {
     setRoomClient(client);
   };
 
-  const handleCreateRoom = (config: RoomConfigDraft) => {
-    const randomCode = 'XI-' + Math.floor(1000 + Math.random() * 9000);
-    setCurrentRoomCode(randomCode);
-    setRoomConfig(config);
-    connectToRoom(randomCode, undefined, config);
-    setActiveScreen('WAR_ROOM');
+  useEffect(() => {
+    if (roomClient && roomState?.phase === 'LOBBY' && activeScreen === 'AUCTION') {
+      setActiveScreen('WAR_ROOM');
+    }
+  }, [roomClient, roomState?.phase, activeScreen]);
+
+  const handleAuthComplete = async (session: AuthSessionResponse) => {
+    const authUser = profileToAuthenticatedUser(session.user);
+    setUser(authUser);
+    setDiscardBanner(null);
+    await fetchActiveMatch();
   };
 
-  const handleJoinRoom = (code: string) => {
-    setCurrentRoomCode(code);
-    connectToRoom(code);
-    setActiveScreen('WAR_ROOM');
+  const handleLogout = async () => {
+    if (roomClient) {
+      roomClient.disconnect();
+      setRoomClient(null);
+      setRoomState(null);
+    }
+    saveActiveRoomMarker(null);
+    await logoutWebsiteSession();
+    setUser(null);
+    setActiveMatch(null);
+    setActiveScreen('HOME');
+  };
+
+  const handleUpgradeAccount = async (params: { username: string; password: string; displayName?: string }) => {
+    const upgraded = await upgradeGuestAccount(params);
+    setUser(profileToAuthenticatedUser(upgraded.user));
+    setDiscardBanner('Profile upgraded! Your room and squads are now secured by your account.');
+  };
+
+  const handleResumeRoom = (roomCode: string, phase: ActiveMatchPrompt['phase']) => {
+    setCurrentRoomCode(roomCode);
+    connectToRoom(roomCode);
+    setActiveScreen(phase === 'AUCTION' || phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+  };
+
+  const handleCreateRoom = async (config: RoomConfigDraft) => {
+    if (!user) return;
+    const configPayload = {
+      startingPurseCr: config.startingPurseCr,
+      bidTimerSeconds: config.bidTimerSeconds,
+      minSquadSize: config.squadTarget,
+      maxSquadSize: config.squadTarget,
+      maxOverseas: config.overseasLimit,
+    };
+
+    try {
+      const res = await authenticatedFetch('/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({ config: configPayload }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.roomCode) {
+        setDiscardBanner(data?.error || 'Could not create auction room.');
+        return;
+      }
+      setCurrentRoomCode(data.roomCode);
+      setRoomConfig(config);
+      connectToRoom(data.roomCode, undefined, config);
+      setActiveScreen('WAR_ROOM');
+    } catch (err: any) {
+      setDiscardBanner(err?.message || 'Unable to reach auction server to create room.');
+    }
+  };
+
+  const handleJoinRoom = async (code: string) => {
+    const normalizedCode = code.trim().toUpperCase();
+    if (!normalizedCode) {
+      setDiscardBanner('Please enter a valid room code.');
+      return;
+    }
+
+    try {
+      const res = await authenticatedFetch(`/api/rooms/${encodeURIComponent(normalizedCode)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDiscardBanner(data?.error || `Room ${normalizedCode} does not exist.`);
+        return;
+      }
+      setCurrentRoomCode(normalizedCode);
+      connectToRoom(normalizedCode);
+      setActiveScreen(data?.state?.phase === 'AUCTION' || data?.state?.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+    } catch (err: any) {
+      setDiscardBanner(err?.message || 'Unable to reach auction server.');
+    }
   };
 
   const handleScreenChange = (screen: ActiveScreen) => {
+    if (roomClient && roomState?.phase === 'LOBBY' && screen === 'AUCTION') {
+      setDiscardBanner('The auction has not started yet. Only the host can start from the lobby.');
+      return;
+    }
     if (activeScreen === 'WAR_ROOM' && screen === 'HOME') {
+      saveActiveRoomMarker(null);
       roomClient?.leaveRoom();
+      roomClient?.disconnect();
       setRoomClient(null);
       setRoomState(null);
     }
@@ -263,17 +446,17 @@ export const App: React.FC = () => {
     );
   }
 
-  const isMultiplayer = Boolean(roomClient && roomState);
-  const isPracticeMode = !isMultiplayer && (activeScreen === 'AUCTION' || (activeScreen === 'SQUAD_PITCH' && squadReturnScreen === 'AUCTION'));
+  if (!user && !isRunningInDiscord) {
+    return <AuthEntryScreen onAuthenticated={handleAuthComplete} initialNotice={discardBanner} />;
+  }
+
+  const isPracticeMode = !roomClient && (activeScreen === 'AUCTION' || (activeScreen === 'SQUAD_PITCH' && squadReturnScreen === 'AUCTION'));
   const isHost = Boolean(
-    user && (
-      !isMultiplayer ||
-      roomState?.hostId === user.id ||
-      Object.keys(roomState?.participants || {}).length <= 1
-    )
+    user && (!roomClient ? true : roomState?.hostId === user.id)
   );
 
   const handleLeaveAuction = () => {
+    saveActiveRoomMarker(null);
     if (roomClient) {
       roomClient.leaveRoom();
       roomClient.disconnect();
@@ -337,6 +520,7 @@ export const App: React.FC = () => {
         isPracticeAuction={isPracticeMode}
         onLeaveAuction={handleLeaveAuction}
         isHost={isHost}
+        roomPhase={roomState?.phase}
         onOpenHostSettings={() => setShowHostSettingsModal(true)}
       />
 
@@ -345,7 +529,7 @@ export const App: React.FC = () => {
         onClose={() => setShowHostSettingsModal(false)}
         currentTimerSec={roomState?.config?.bidTimerSeconds ?? roomConfig.bidTimerSeconds ?? 15}
         onUpdateTimer={(sec) => {
-          if (roomClient && isMultiplayer) {
+          if (roomClient && roomState) {
             roomClient.updateConfig({ bidTimerSeconds: sec });
           } else {
             setRoomConfig((prev) => ({ ...prev, bidTimerSeconds: sec }));
@@ -354,8 +538,10 @@ export const App: React.FC = () => {
         currentLotSet={roomState?.currentLot?.player?.auctionSet}
         queuedNextSet={roomState?.queuedNextSet}
         upcomingSets={roomState?.upcomingSets}
+        remainingSetCounts={roomState?.remainingSetCounts}
+        roomPhase={roomState?.phase}
         onSelectNextSet={(setCode) => {
-          if (roomClient && isMultiplayer) {
+          if (roomClient && roomState) {
             roomClient.selectNextSet(setCode);
           }
         }}
@@ -369,6 +555,11 @@ export const App: React.FC = () => {
             user={user}
             channelName={channelName}
             pastAuctions={pastAuctions}
+            activeMatch={activeMatch}
+            isWebMode={!isRunningInDiscord}
+            onResumeRoom={handleResumeRoom}
+            onUpgradeAccount={handleUpgradeAccount}
+            onLogout={handleLogout}
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onDirectEnterAuction={() => setActiveScreen('AUCTION')}
@@ -392,12 +583,18 @@ export const App: React.FC = () => {
             roomState={roomState}
             startingPurseCr={roomConfig.startingPurseCr}
             onBackToLobby={() => {
+              saveActiveRoomMarker(null);
               roomClient?.leaveRoom();
+              roomClient?.disconnect();
               setRoomClient(null);
               setRoomState(null);
               setActiveScreen('HOME');
             }}
-            onEnterAuction={() => setActiveScreen('AUCTION')}
+            onEnterAuction={() => {
+              if (roomState?.phase === 'AUCTION' || roomState?.phase === 'COMPLETED') {
+                setActiveScreen('AUCTION');
+              }
+            }}
           />
         )}
         {activeScreen === 'AUCTION' && (
@@ -412,6 +609,7 @@ export const App: React.FC = () => {
               setActiveScreen('SQUAD_PITCH');
             }}
             onReturnHome={() => {
+              saveActiveRoomMarker(null);
               roomClient?.disconnect();
               setRoomClient(null);
               setRoomState(null);

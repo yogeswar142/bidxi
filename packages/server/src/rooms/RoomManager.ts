@@ -6,37 +6,126 @@ import {
   ServerMessage,
   TeamRoster,
   CANONICAL_PLAYERS,
+  MIN_PLAYER_BASE_PRICE_LAKHS,
   Player,
   buildAuctionLotSequence,
-  AUCTION_SET_MAP,
+  IPL_TEAM_CODES,
+  ROOM_CONFIG_LIMITS,
+  getDefaultBidIncrementLakhs,
+  validateBidAmount,
+  calculateMaxAllowedBidLakhs,
 } from '@ipl-mock-auction/shared';
 import { sendAuctionSummaryDMs } from '../discord/dmService.js';
+import { VerifiedSender, sanitizeAvatarUrl, sanitizeUsername } from '../auth/connectionIdentity.js';
+import { validatePartialConfig } from '../validation/messages.js';
+import { RoomPersistenceQueue } from '../db/roomPersistence.js';
+import {
+  RoomDocument,
+  deserializeDocumentToRoomState,
+  serializeRoomStateToDocument,
+} from '../db/roomsRepository.js';
 
 export interface RoomConnection {
   userId: string;
   send: (msg: ServerMessage) => void;
+  close?: (code?: number, reason?: string) => void;
 }
 
-const IPL_TEAMS = ['CSK', 'MI', 'RCB', 'KKR', 'RR', 'SRH', 'GT', 'LSG', 'DC', 'PK'];
+export interface RoomLifecycleOptions {
+  lobbyDisconnectGraceMs?: number;
+  hostDisconnectGraceMs?: number;
+  uncontestedSkipGraceMs?: number;
+  lotAfkGraceMs?: number;
+  celebrationDelayMs?: number;
+  setVotingDurationSec?: number;
+  setVotingResolveDelayMs?: number;
+  idleExpiryMs?: number;
+}
+
+const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
+  lobbyDisconnectGraceMs: 10_000,
+  hostDisconnectGraceMs: 15_000,
+  uncontestedSkipGraceMs: 45_000,
+  lotAfkGraceMs: 15_000,
+  celebrationDelayMs: 3_000,
+  setVotingDurationSec: 10,
+  setVotingResolveDelayMs: 2_500,
+  idleExpiryMs: 20 * 60 * 1000,
+};
+
+function syncParticipantRole(p: Participant): Participant {
+  if (p.role === 'SPECTATOR') {
+    p.isHost = false;
+    p.teamCode = null;
+    p.teamName = null;
+    return p;
+  }
+  p.role = p.isHost ? 'HOST' : p.teamCode ? 'OWNER' : 'PARTICIPANT';
+  return p;
+}
+
+function computeRemainingSetCounts(lots: Player[], startIndex: number): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (let i = startIndex; i < lots.length; i++) {
+    const code = lots[i]?.auctionSet || 'ACCEL';
+    counts[code] = (counts[code] || 0) + 1;
+  }
+  return counts;
+}
+
+function createInitialRosters(purseCr: number): Record<string, TeamRoster> {
+  const rosters: Record<string, TeamRoster> = {};
+  for (const code of IPL_TEAM_CODES) {
+    rosters[code] = {
+      teamCode: code,
+      purseRemainingLakhs: purseCr * 100,
+      players: [],
+    };
+  }
+  return rosters;
+}
 
 export class MemoryRoom {
   public state: RoomState;
-  private connections: Map<string, RoomConnection> = new Map();
-  private timerInterval: any = null;
-  private lotTransitionTimeout: any = null;
-  private setVotingTimerInterval: any = null;
-  private auctionLots: Player[] = [];
+  public lastActivityAt: number = Date.now();
+  public version = 1;
+  public readonly createdAt: Date;
+  public finishedAt: Date | null = null;
 
-  constructor(roomId: string, roomCode: string, hostId: string, config?: Partial<AuctionConfig>) {
-    const purseCr = config?.startingPurseCr ?? 100;
-    const initialRosters: Record<string, TeamRoster> = {};
-    for (const code of IPL_TEAMS) {
-      initialRosters[code] = {
-        teamCode: code,
-        purseRemainingLakhs: purseCr * 100, // 100 Cr = 10,000 Lakhs
-        players: [],
-      };
-    }
+  private connections: Map<string, RoomConnection> = new Map();
+  private timerInterval: ReturnType<typeof setInterval> | null = null;
+  private lotTransitionTimeout: ReturnType<typeof setTimeout> | null = null;
+  private setVotingTimerInterval: ReturnType<typeof setInterval> | null = null;
+  private setVotingResolveTimeout: ReturnType<typeof setTimeout> | null = null;
+  private lobbyGraceTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+  private hostMigrationGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private disconnectedAt: Map<string, number> = new Map();
+  private explicitlyLeftUsers: Set<string> = new Set();
+  private actedInCurrentLot: Set<string> = new Set();
+  private lotStartedAt: number = Date.now();
+  private auctionLots: Player[] = [];
+  private options: Required<RoomLifecycleOptions>;
+  private isDisposed = false;
+  private persistence: RoomPersistenceQueue | null = null;
+
+  constructor(
+    roomId: string,
+    roomCode: string,
+    hostId: string,
+    config?: Partial<AuctionConfig>,
+    options?: RoomLifecycleOptions,
+    persistence: RoomPersistenceQueue | null = null
+  ) {
+    this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.persistence = persistence;
+    this.createdAt = new Date();
+    const validatedCfg = config ? validatePartialConfig(config) : null;
+    const safeConfig = validatedCfg && validatedCfg.ok ? validatedCfg.data : {};
+
+    const minSquadSize = safeConfig.minSquadSize ?? 18;
+    const maxSquadSize = Math.max(minSquadSize, safeConfig.maxSquadSize ?? Math.max(minSquadSize, 18));
+    const maxOverseas = Math.min(maxSquadSize, safeConfig.maxOverseas ?? 8);
+    const startingPurseCr = safeConfig.startingPurseCr ?? 100;
 
     this.state = {
       roomId,
@@ -44,64 +133,332 @@ export class MemoryRoom {
       phase: 'LOBBY',
       hostId,
       config: {
-        startingPurseCr: purseCr,
-        bidTimerSeconds: 15,
-        minSquadSize: 18,
-        maxSquadSize: 25,
-        maxOverseas: 8,
-        bidIncrementLakhs: 20,
-        ...config,
+        startingPurseCr,
+        bidTimerSeconds: safeConfig.bidTimerSeconds ?? 15,
+        minSquadSize,
+        maxSquadSize,
+        maxOverseas,
+        bidIncrementLakhs: safeConfig.bidIncrementLakhs ?? 20,
       },
       participants: {},
       teamAssignments: {},
-      teamRosters: initialRosters,
+      teamRosters: createInitialRosters(startingPurseCr),
       currentLotIndex: 0,
+      isPaused: false,
+      restoredPauseNotice: false,
+      pausedRemainingMs: null,
+      lastTimerConfigUpdatedAt: null,
       soldLog: [],
     };
   }
 
-  public addConnection(userId: string, conn: RoomConnection) {
+  public setPersistence(persistence: RoomPersistenceQueue | null) {
+    this.persistence = persistence;
+  }
+
+  public toPersistenceDocument(bumpVersion = false): RoomDocument {
+    if (bumpVersion) {
+      this.version += 1;
+    }
+    const remainingLotIds =
+      this.state.phase === 'AUCTION' && this.auctionLots.length > 0
+        ? this.auctionLots.slice(this.state.currentLotIndex).map((p) => p.id)
+        : null;
+
+    return serializeRoomStateToDocument({
+      state: this.state,
+      version: this.version,
+      instanceId: this.persistence?.instanceId || 'local',
+      createdAt: this.createdAt,
+      finishedAt: this.finishedAt,
+      remainingLotIds,
+    });
+  }
+
+  private persistImmediate(reason: string) {
+    this.version += 1;
+    if (!this.persistence) return;
+    this.persistence.enqueueImmediate(this.toPersistenceDocument(false), reason);
+  }
+
+  private scheduleDebouncedPersist(reason = 'live_snapshot') {
+    this.version += 1;
+    if (!this.persistence) return;
+    this.persistence.scheduleDebounced(
+      this.state.roomCode,
+      () => (this.isDisposed ? null : this.toPersistenceDocument(false)),
+      reason
+    );
+  }
+
+  private scheduleActivityPersist(reason = 'room_activity') {
+    if (this.isDisposed || this.state.phase === 'COMPLETED' || !this.persistence) {
+      return;
+    }
+    this.version += 1;
+    this.persistence.scheduleActivity(
+      this.state.roomCode,
+      () => (this.isDisposed || this.state.phase === 'COMPLETED' ? null : this.toPersistenceDocument(false)),
+      reason
+    );
+  }
+
+  public static hydrateFromDocument(
+    doc: RoomDocument,
+    persistence: RoomPersistenceQueue | null,
+    options?: RoomLifecycleOptions
+  ): MemoryRoom {
+    const room = new MemoryRoom(doc._id, doc.code, doc.hostId, doc.config, options, persistence);
+    (room as { createdAt: Date }).createdAt = doc.createdAt instanceof Date ? doc.createdAt : new Date(doc.createdAt);
+    room.finishedAt = doc.finishedAt ? (doc.finishedAt instanceof Date ? doc.finishedAt : new Date(doc.finishedAt)) : null;
+    room.version = (doc.version || 1) + 1;
+    room.lastActivityAt = Date.now();
+    room.state = deserializeDocumentToRoomState(doc);
+
+    if (room.state.phase === 'AUCTION') {
+      const isFastMode = (room.state.config.maxSquadSize || 18) <= 5 || (room.state.config.startingPurseCr || 100) <= 60;
+      const baseSeq = buildAuctionLotSequence(CANONICAL_PLAYERS, {
+        seed: room.state.roomCode,
+        isFastMode,
+      });
+
+      const remainingIds = doc.snapshot.remainingLotIds;
+      if (remainingIds && remainingIds.length > 0) {
+        const byId = new Map(baseSeq.map((p) => [p.id, p]));
+        const prefix = baseSeq.slice(0, room.state.currentLotIndex);
+        const tail = remainingIds.map((id) => byId.get(id)).filter((p): p is Player => Boolean(p));
+        room.auctionLots = tail.length > 0 ? [...prefix, ...tail] : baseSeq;
+      } else {
+        room.auctionLots = baseSeq;
+      }
+      room.lotStartedAt = Date.now();
+    }
+
+    return room;
+  }
+
+  public getConnectionCount(): number {
+    return this.connections.size;
+  }
+
+  public addConnection(userId: string, conn: RoomConnection): boolean {
+    if (this.isDisposed) return false;
+    this.lastActivityAt = Date.now();
+
+    const isKnownConnection = this.connections.has(userId);
+    if (!isKnownConnection && this.connections.size >= ROOM_CONFIG_LIMITS.MAX_ROOM_CONNECTIONS) {
+      try {
+        conn.send({
+          type: 'ERROR',
+          code: 'ROOM_FULL',
+          message: `Room is full (maximum ${ROOM_CONFIG_LIMITS.MAX_ROOM_CONNECTIONS} connections).`,
+        });
+      } catch {
+        // ignore send errors on rejected socket
+      }
+      conn.close?.(4003, 'Room is full');
+      return false;
+    }
+
+    const previous = this.connections.get(userId);
+    if (previous && previous !== conn) {
+      try {
+        previous.send({
+          type: 'ERROR',
+          code: 'SESSION_REPLACED',
+          message: 'Connected from another tab or window.',
+        });
+      } catch {
+        // ignore
+      }
+      previous.close?.(4001, 'Replaced by new connection');
+    }
+
+    const pendingLobbyGrace = this.lobbyGraceTimers.get(userId);
+    if (pendingLobbyGrace) {
+      clearTimeout(pendingLobbyGrace);
+      this.lobbyGraceTimers.delete(userId);
+    }
+
+    if (userId === this.state.hostId && this.hostMigrationGraceTimer) {
+      clearTimeout(this.hostMigrationGraceTimer);
+      this.hostMigrationGraceTimer = null;
+    }
+
+    this.disconnectedAt.delete(userId);
+    this.explicitlyLeftUsers.delete(userId);
     this.connections.set(userId, conn);
+
     if (this.state.participants[userId]) {
       this.state.participants[userId].connected = true;
       this.broadcastParticipantUpdate();
     }
+
+    return true;
   }
 
-  public removeConnection(userId: string) {
-    this.connections.delete(userId);
+  public handleSocketDisconnect(userId: string, conn?: RoomConnection) {
+    if (this.isDisposed) return;
 
-    // If in LOBBY phase and the HOST disconnects/leaves, discard the room for all players
-    if (this.state.phase === 'LOBBY' && this.state.hostId === userId) {
-      console.log(`[ROOM] Host ${userId} left lobby. Discarding room ${this.state.roomCode}`);
-      this.discardRoom('Host left the lobby before auction started');
+    // Ignore stale close events from superseded sockets (duplicate tab close race)
+    const activeConn = this.connections.get(userId);
+    if (conn && activeConn && activeConn !== conn) {
+      return;
+    }
+    if (conn && !activeConn) {
       return;
     }
 
-    // If non-host leaves in lobby, free their claimed team & remove participant
+    this.connections.delete(userId);
+
+    if (this.explicitlyLeftUsers.has(userId)) {
+      return;
+    }
+
+    const participant = this.state.participants[userId];
+    if (!participant) return;
+
+    participant.connected = false;
+    this.disconnectedAt.set(userId, Date.now());
+    this.broadcastParticipantUpdate();
+
     if (this.state.phase === 'LOBBY') {
-      const participant = this.state.participants[userId];
-      if (participant && participant.teamCode) {
-        delete this.state.teamAssignments[participant.teamCode];
+      const existingGrace = this.lobbyGraceTimers.get(userId);
+      if (existingGrace) clearTimeout(existingGrace);
+
+      if (this.options.lobbyDisconnectGraceMs <= 0) {
+        this.finalizeLobbyDeparture(userId);
+        return;
       }
+
+      const timer = setTimeout(() => {
+        this.lobbyGraceTimers.delete(userId);
+        if (!this.connections.has(userId) && this.state.phase === 'LOBBY') {
+          this.finalizeLobbyDeparture(userId);
+        }
+      }, this.options.lobbyDisconnectGraceMs);
+      this.lobbyGraceTimers.set(userId, timer);
+      return;
+    }
+
+    if (this.state.phase === 'AUCTION' && userId === this.state.hostId && participant.role !== 'SPECTATOR') {
+      if (this.hostMigrationGraceTimer) clearTimeout(this.hostMigrationGraceTimer);
+      if (this.options.hostDisconnectGraceMs <= 0) {
+        this.migrateHost();
+      } else {
+        this.hostMigrationGraceTimer = setTimeout(() => {
+          this.hostMigrationGraceTimer = null;
+          if (!this.connections.has(userId) && this.state.hostId === userId) {
+            this.migrateHost();
+          }
+        }, this.options.hostDisconnectGraceMs);
+      }
+    }
+  }
+
+  public handleExplicitLeave(userId: string, conn?: RoomConnection) {
+    if (this.isDisposed) return;
+    const activeConn = this.connections.get(userId);
+    if (conn && activeConn && activeConn !== conn) return;
+
+    const lobbyGrace = this.lobbyGraceTimers.get(userId);
+    if (lobbyGrace) {
+      clearTimeout(lobbyGrace);
+      this.lobbyGraceTimers.delete(userId);
+    }
+
+    this.explicitlyLeftUsers.add(userId);
+    this.connections.delete(userId);
+
+    if (this.state.phase === 'LOBBY') {
+      this.finalizeLobbyDeparture(userId);
+      return;
+    }
+
+    const participant = this.state.participants[userId];
+    if (!participant) return;
+
+    participant.connected = false;
+    this.disconnectedAt.set(userId, Date.now());
+
+    if (participant.role === 'SPECTATOR') {
       delete this.state.participants[userId];
       this.broadcastParticipantUpdate();
       return;
     }
 
-    // In AUCTION phase, just mark disconnected so they can reconnect!
-    if (this.state.participants[userId]) {
-      this.state.participants[userId].connected = false;
+    if (userId === this.state.hostId) {
+      if (this.hostMigrationGraceTimer) {
+        clearTimeout(this.hostMigrationGraceTimer);
+        this.hostMigrationGraceTimer = null;
+      }
+      this.migrateHost();
+    } else {
       this.broadcastParticipantUpdate();
     }
   }
 
-  public discardRoom(reason: string) {
+  private finalizeLobbyDeparture(userId: string) {
+    if (this.isDisposed || this.state.phase !== 'LOBBY') return;
+
+    if (this.state.hostId === userId) {
+      console.log(`[ROOM] Host ${userId} left lobby. Discarding room ${this.state.roomCode}`);
+      this.discardRoom('Host left the lobby before auction started');
+      return;
+    }
+
+    const participant = this.state.participants[userId];
+    if (participant) {
+      if (participant.teamCode) {
+        delete this.state.teamAssignments[participant.teamCode];
+      }
+      delete this.state.participants[userId];
+      this.scheduleActivityPersist('lobby_leave');
+      this.broadcastParticipantUpdate();
+    }
+  }
+
+  private migrateHost() {
+    if (this.isDisposed) return;
+    const previousHost = this.state.participants[this.state.hostId];
+    if (previousHost) {
+      previousHost.isHost = false;
+      syncParticipantRole(previousHost);
+    }
+
+    // Prefer longest-present connected team owner; fall back to longest-present connected participant
+    const candidates = Object.values(this.state.participants)
+      .filter((p) => p.connected && p.role !== 'SPECTATOR' && p.userId !== this.state.hostId)
+      .sort((a, b) => {
+        const aOwner = a.teamCode ? 0 : 1;
+        const bOwner = b.teamCode ? 0 : 1;
+        if (aOwner !== bOwner) return aOwner - bOwner;
+        return a.joinedAt - b.joinedAt;
+      });
+
+    if (candidates.length === 0) {
+      // No connected participants left — leave host unset temporarily or keep current owner? Keep existing if reconnecting
+      this.broadcastParticipantUpdate();
+      return;
+    }
+
+    const nextHost = candidates[0];
+    this.state.hostId = nextHost.userId;
+    nextHost.isHost = true;
+    nextHost.isReady = true;
+    syncParticipantRole(nextHost);
+
+    console.log(`[ROOM ${this.state.roomCode}] Host migrated to ${nextHost.username} (${nextHost.userId})`);
+    this.persistImmediate('host_changed');
     this.broadcast({
-      type: 'ROOM_DISCARDED',
-      reason,
+      type: 'HOST_CHANGED',
+      newHostId: nextHost.userId,
+      newHostUsername: nextHost.username,
     });
-    // Terminate any timers
+    this.broadcastStateSnapshot();
+  }
+
+  private clearAllTimers() {
     if (this.timerInterval) {
       clearInterval(this.timerInterval);
       this.timerInterval = null;
@@ -114,130 +471,249 @@ export class MemoryRoom {
       clearInterval(this.setVotingTimerInterval);
       this.setVotingTimerInterval = null;
     }
-    // Delete room from RoomManager
+    if (this.setVotingResolveTimeout) {
+      clearTimeout(this.setVotingResolveTimeout);
+      this.setVotingResolveTimeout = null;
+    }
+    if (this.hostMigrationGraceTimer) {
+      clearTimeout(this.hostMigrationGraceTimer);
+      this.hostMigrationGraceTimer = null;
+    }
+    for (const t of this.lobbyGraceTimers.values()) {
+      clearTimeout(t);
+    }
+    this.lobbyGraceTimers.clear();
+  }
+
+  public discardRoom(reason: string, purgeFromDb = true) {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    this.broadcast({
+      type: 'ROOM_DISCARDED',
+      reason,
+    });
+    this.clearAllTimers();
+    for (const conn of this.connections.values()) {
+      conn.close?.(4000, reason);
+    }
+    this.connections.clear();
+    if (purgeFromDb && this.persistence) {
+      this.persistence.enqueueDelete(this.state.roomCode, 'room_discarded');
+    }
     RoomManager.getInstance().deleteRoom(this.state.roomCode);
   }
 
-  public handleMessage(userId: string, msg: ClientMessage) {
+  private requireHost(userId: string, actionLabel: string): boolean {
+    const participant = this.state.participants[userId];
+    if (!participant || participant.role === 'SPECTATOR' || this.state.hostId !== userId) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'HOST_ONLY',
+        message: `Only the room host can ${actionLabel}.`,
+      });
+      return false;
+    }
+    return true;
+  }
+
+  public handleMessage(sender: VerifiedSender, msg: ClientMessage) {
+    if (this.isDisposed) return;
+    this.lastActivityAt = Date.now();
+    const userId = sender.userId;
+
     switch (msg.type) {
-      case 'LEAVE_ROOM': {
-        this.removeConnection(userId);
+      case 'AUTH': {
+        // Already verified at WebSocket handshake stage before room dispatch
         break;
       }
-      case 'JOIN_ROOM': {
-        const isHost = this.state.hostId === msg.user.id || Object.keys(this.state.participants).length === 0;
-        if (isHost && !this.state.hostId) {
-          this.state.hostId = msg.user.id;
-        }
 
-        // Apply initialConfig immediately if provided by host on joining lobby
-        if (isHost && msg.initialConfig && this.state.phase === 'LOBBY') {
-          this.state.config = { ...this.state.config, ...msg.initialConfig };
-          if (msg.initialConfig.startingPurseCr !== undefined) {
-            const purseLakhs = msg.initialConfig.startingPurseCr * 100;
-            for (const teamCode of Object.keys(this.state.teamRosters)) {
-              this.state.teamRosters[teamCode].purseRemainingLakhs = purseLakhs;
+      case 'LEAVE_ROOM': {
+        this.handleExplicitLeave(userId);
+        break;
+      }
+
+      case 'JOIN_ROOM': {
+        const displayName = sanitizeUsername(msg.user.username || sender.username, sender.username);
+        const avatarUrl = sanitizeAvatarUrl(msg.user.avatarUrl) ?? sender.avatarUrl;
+        const existing = this.state.participants[userId];
+
+        if (this.state.phase === 'LOBBY') {
+          if (!this.state.hostId) {
+            this.state.hostId = userId;
+          }
+          const isHost = this.state.hostId === userId;
+
+          if (isHost && msg.initialConfig && Object.keys(this.state.participants).length <= 1) {
+            const cfgCheck = validatePartialConfig(msg.initialConfig);
+            if (cfgCheck.ok) {
+              this.applyValidatedConfig(cfgCheck.data, false);
             }
+          }
+
+          const nextParticipant: Participant = {
+            userId,
+            username: displayName,
+            avatarUrl,
+            role: 'PARTICIPANT',
+            teamCode: existing ? existing.teamCode : null,
+            teamName: existing ? existing.teamName : null,
+            isHost,
+            isReady: existing ? existing.isReady : isHost,
+            connected: true,
+            joinedAt: existing ? existing.joinedAt : Date.now(),
+          };
+          syncParticipantRole(nextParticipant);
+          this.state.participants[userId] = nextParticipant;
+        } else {
+          // Auction already started (AUCTION or COMPLETED)
+          if (existing && existing.role !== 'SPECTATOR') {
+            existing.username = displayName;
+            existing.avatarUrl = avatarUrl;
+            existing.connected = true;
+            this.explicitlyLeftUsers.delete(userId);
+            this.disconnectedAt.delete(userId);
+            syncParticipantRole(existing);
+          } else {
+            // Late joiner -> strictly read-only spectator
+            this.state.participants[userId] = {
+              userId,
+              username: displayName,
+              avatarUrl,
+              role: 'SPECTATOR',
+              teamCode: null,
+              teamName: null,
+              isHost: false,
+              isReady: false,
+              connected: true,
+              joinedAt: existing?.joinedAt ?? Date.now(),
+            };
           }
         }
 
-        const existing = this.state.participants[msg.user.id];
-        this.state.participants[msg.user.id] = {
-          userId: msg.user.id,
-          username: msg.user.username,
-          avatarUrl: msg.user.avatarUrl,
-          teamCode: existing ? existing.teamCode : null,
-          teamName: existing ? existing.teamName : null,
-          isHost,
-          isReady: existing ? existing.isReady : isHost,
-          connected: true,
-        };
-
-        // Send full snapshot to joining user
-        this.sendToUser(msg.user.id, {
+        this.scheduleActivityPersist('join_or_reconnect');
+        this.sendToUser(userId, {
           type: 'ROOM_STATE_SNAPSHOT',
           state: this.state,
         });
-
-        // Broadcast roster update to everyone else
         this.broadcastParticipantUpdate();
         break;
       }
 
       case 'CLAIM_TEAM': {
         const participant = this.state.participants[userId];
-        if (!participant) return;
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room before claiming a team.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot claim a team.' });
+          return;
+        }
+        if (this.state.phase !== 'LOBBY') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'LOBBY_ONLY', message: 'Teams can only be claimed in the lobby before start.' });
+          return;
+        }
+        if (!(IPL_TEAM_CODES as readonly string[]).includes(msg.teamCode)) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_TEAM', message: 'Invalid team code.' });
+          return;
+        }
 
         const currentOwner = this.state.teamAssignments[msg.teamCode];
         if (currentOwner && currentOwner !== userId) {
           this.sendToUser(userId, {
             type: 'ERROR',
+            code: 'TEAM_ALREADY_CLAIMED',
             message: `${msg.teamCode} is already claimed by another manager.`,
           });
           return;
         }
 
-        // Release previously held team if any
         if (participant.teamCode && participant.teamCode !== msg.teamCode) {
           delete this.state.teamAssignments[participant.teamCode];
         }
 
         participant.teamCode = msg.teamCode;
         participant.teamName = msg.teamCode;
+        syncParticipantRole(participant);
         this.state.teamAssignments[msg.teamCode] = userId;
+        this.persistImmediate('team_claimed');
 
         this.broadcast({
           type: 'TEAM_CLAIMED',
           teamCode: msg.teamCode,
           userId,
         });
-
         this.broadcastParticipantUpdate();
         break;
       }
 
       case 'UNCLAIM_TEAM': {
         const participant = this.state.participants[userId];
-        if (!participant || !participant.teamCode) return;
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room before releasing a team.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot release teams.' });
+          return;
+        }
+        if (this.state.phase !== 'LOBBY') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'LOBBY_ONLY', message: 'Cannot unclaim team once auction has started.' });
+          return;
+        }
+        if (!participant.teamCode) return;
 
         const oldTeam = participant.teamCode;
         delete this.state.teamAssignments[oldTeam];
         participant.teamCode = null;
         participant.teamName = null;
+        syncParticipantRole(participant);
+        this.persistImmediate('team_unclaimed');
 
         this.broadcast({
           type: 'TEAM_UNCLAIMED',
           teamCode: oldTeam,
         });
-
         this.broadcastParticipantUpdate();
         break;
       }
 
       case 'TOGGLE_READY': {
         const participant = this.state.participants[userId];
-        if (!participant) return;
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room before toggling readiness.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot toggle ready state.' });
+          return;
+        }
+        if (this.state.phase !== 'LOBBY') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'LOBBY_ONLY', message: 'Ready status applies only in the lobby.' });
+          return;
+        }
         participant.isReady = !participant.isReady;
+        this.scheduleActivityPersist('toggle_ready');
         this.broadcastParticipantUpdate();
         break;
       }
 
       case 'START_AUCTION': {
-        if (this.state.hostId !== userId) {
+        if (!this.requireHost(userId, 'start the auction')) return;
+        if (this.state.phase !== 'LOBBY') {
           this.sendToUser(userId, {
             type: 'ERROR',
-            message: 'Only the room host can start the auction.',
+            code: 'INVALID_PHASE',
+            message: 'Auction can only be started from the lobby.',
           });
           return;
         }
-
-        // Authoritative guard: ignore if auction has already started or finished!
-        if (this.state.phase === 'AUCTION') {
-          console.warn(`[ROOM ${this.state.roomCode}] Auction already in progress. Ignoring duplicate start.`);
-          return;
-        }
-        if (this.state.phase === 'COMPLETED') {
-          console.warn(`[ROOM ${this.state.roomCode}] Auction already completed. Ignoring duplicate start.`);
+        if (Object.keys(this.state.teamAssignments).length < 1) {
+          this.sendToUser(userId, {
+            type: 'ERROR',
+            code: 'NEED_CLAIMED_TEAM',
+            message: 'At least one participant must claim a team before starting.',
+          });
           return;
         }
 
@@ -246,7 +722,7 @@ export class MemoryRoom {
       }
 
       case 'PLACE_BID': {
-        this.handlePlaceBid(userId, msg.amountLakhs);
+        this.handlePlaceBid(userId, msg.amountLakhs, msg.lotNumber);
         break;
       }
 
@@ -256,22 +732,116 @@ export class MemoryRoom {
       }
 
       case 'FORCE_SKIP_LOT': {
-        if (this.state.hostId !== userId && Object.keys(this.state.participants).length > 1) {
+        if (!this.requireHost(userId, 'force skip or hammer the lot')) return;
+        if (this.state.phase !== 'AUCTION' || this.state.isPaused) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Lot cannot be advanced right now.' });
+          return;
+        }
+        const lot = this.state.currentLot;
+        if (!lot || lot.status !== 'BIDDING') {
+          return;
+        }
+        const now = Date.now();
+        const pool = this.getActiveSkipVoterPool();
+        const skipSet = new Set(lot.skipVotes || []);
+        const lotElapsedMs = now - this.lotStartedAt;
+        const pendingOthers = pool.filter((p) => {
+          if (p.userId === userId || p.userId === lot.highestBidderId || skipSet.has(p.userId)) {
+            return false;
+          }
+          // Protect opponents who acted in this lot OR while lot is still inside initial AFK grace window
+          return this.actedInCurrentLot.has(p.userId) || lotElapsedMs < this.options.lotAfkGraceMs;
+        });
+        if (pendingOthers.length > 0) {
           this.sendToUser(userId, {
             type: 'ERROR',
-            message: 'Only the auction host can force advance the lot.',
+            code: 'OTHERS_STILL_ACTIVE',
+            message: 'Other active team owners have not passed yet.',
           });
           return;
         }
-        if (!this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
-          return;
-        }
-        console.log(`[ROOM ${this.state.roomCode}] Host force-advanced lot #${this.state.currentLot.lotNumber}`);
         if (this.timerInterval) {
           clearInterval(this.timerInterval);
           this.timerInterval = null;
         }
         this.finalizeLot(true);
+        break;
+      }
+
+      case 'PAUSE_AUCTION': {
+        if (!this.requireHost(userId, 'pause the auction')) return;
+        if (this.state.phase !== 'AUCTION' || !this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Nothing active to pause.' });
+          return;
+        }
+        if (this.state.isPaused) return;
+
+        if (this.timerInterval) {
+          clearInterval(this.timerInterval);
+          this.timerInterval = null;
+        }
+        const now = Date.now();
+        const remainingMs = this.state.currentLot.lotEndsAt
+          ? Math.max(0, this.state.currentLot.lotEndsAt - now)
+          : this.state.currentLot.timerRemaining * 1000;
+
+        this.state.isPaused = true;
+        this.state.restoredPauseNotice = false;
+        this.state.pausedRemainingMs = remainingMs;
+        this.state.currentLot.lotEndsAt = null;
+        this.state.currentLot.timerRemaining = Math.max(0, Math.ceil(remainingMs / 1000));
+        this.persistImmediate('pause_resume');
+        this.broadcastStateSnapshot();
+        break;
+      }
+
+      case 'RESUME_AUCTION': {
+        if (!this.requireHost(userId, 'resume the auction')) return;
+        if (this.state.phase !== 'AUCTION' || !this.state.isPaused || !this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Auction is not paused.' });
+          return;
+        }
+
+        const remainingMs = Math.max(1000, this.state.pausedRemainingMs ?? this.state.config.bidTimerSeconds * 1000);
+        this.state.isPaused = false;
+        this.state.restoredPauseNotice = false;
+        this.state.pausedRemainingMs = null;
+        this.state.currentLot.lotEndsAt = Date.now() + remainingMs;
+        this.state.currentLot.timerRemaining = Math.max(1, Math.ceil(remainingMs / 1000));
+        this.lotStartedAt = Date.now();
+        this.persistImmediate('pause_resume');
+        this.broadcastStateSnapshot();
+        this.startCountdown();
+        break;
+      }
+
+      case 'ADVANCE_LOT': {
+        if (!this.requireHost(userId, 'advance to the next lot')) return;
+        if (this.state.phase !== 'AUCTION' || this.state.isPaused || !this.state.currentLot) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Cannot advance lot right now.' });
+          return;
+        }
+        if (this.state.currentLot.status === 'BIDDING') {
+          if (this.timerInterval) {
+            clearInterval(this.timerInterval);
+            this.timerInterval = null;
+          }
+          this.finalizeLot(true);
+        } else if (this.lotTransitionTimeout) {
+          clearTimeout(this.lotTransitionTimeout);
+          this.lotTransitionTimeout = null;
+          this.startLot(this.state.currentLotIndex + 1);
+        }
+        break;
+      }
+
+      case 'RESET_AUCTION': {
+        if (!this.requireHost(userId, 'reset the auction')) return;
+        if (this.state.phase !== 'AUCTION' && this.state.phase !== 'COMPLETED') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Auction is already in the lobby.' });
+          return;
+        }
+        this.resetAuction();
         break;
       }
 
@@ -281,15 +851,18 @@ export class MemoryRoom {
       }
 
       case 'SELECT_NEXT_SET': {
-        if (this.state.hostId !== userId && Object.keys(this.state.participants).length > 1) {
-          this.sendToUser(userId, {
-            type: 'ERROR',
-            message: 'Only the auction host can queue the next set.',
-          });
+        if (!this.requireHost(userId, 'queue the next set')) return;
+        if (this.state.phase !== 'AUCTION') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Next set can only be queued during live auction.' });
           return;
         }
+        if (!this.state.upcomingSets?.includes(msg.setCode)) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_SET_CODE', message: 'Selected set is not remaining in the pool.' });
+          return;
+        }
+
         this.state.queuedNextSet = msg.setCode;
-        console.log(`[ROOM ${this.state.roomCode}] Host queued next set: ${msg.setCode}`);
+        this.scheduleActivityPersist('select_next_set');
         this.broadcast({
           type: 'NEXT_SET_QUEUED',
           setCode: msg.setCode,
@@ -299,30 +872,21 @@ export class MemoryRoom {
       }
 
       case 'UPDATE_CONFIG': {
-        if (!this.state.hostId || Object.keys(this.state.participants).length <= 1) {
-          this.state.hostId = userId;
+        if (!this.requireHost(userId, 'update room settings')) return;
+        if (this.state.phase === 'COMPLETED') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Cannot change config on completed auction.' });
+          return;
         }
-        if (this.state.hostId !== userId) return;
-        this.state.config = { ...this.state.config, ...msg.config };
-        if (msg.config.startingPurseCr !== undefined && this.state.phase === 'LOBBY') {
-          const purseLakhs = msg.config.startingPurseCr * 100;
-          for (const teamCode of Object.keys(this.state.teamRosters)) {
-            this.state.teamRosters[teamCode].purseRemainingLakhs = purseLakhs;
-          }
-        }
-        this.broadcast({
-          type: 'ROOM_STATE_SNAPSHOT',
-          state: this.state,
-        });
+        this.applyValidatedConfig(msg.config, true);
+        this.scheduleActivityPersist('update_config');
+        this.broadcastStateSnapshot();
         break;
       }
 
       case 'END_AUCTION': {
-        if (this.state.hostId !== userId) {
-          this.sendToUser(userId, {
-            type: 'ERROR',
-            message: 'Only the room host can end or close the auction.',
-          });
+        if (!this.requireHost(userId, 'end the auction')) return;
+        if (this.state.phase !== 'AUCTION') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Only a live auction can be ended.' });
           return;
         }
         console.log(`[ROOM] Host ${userId} ended the auction for room ${this.state.roomCode}`);
@@ -336,23 +900,77 @@ export class MemoryRoom {
     }
   }
 
-  // --- Real Server Authoritative Auction Engine ---
+  private applyValidatedConfig(patch: Partial<AuctionConfig>, recordTimerNotice: boolean) {
+    if (this.state.phase === 'LOBBY') {
+      const nextMin = patch.minSquadSize ?? this.state.config.minSquadSize;
+      const nextMax = Math.max(nextMin, patch.maxSquadSize ?? this.state.config.maxSquadSize);
+      const nextOverseas = Math.min(nextMax, patch.maxOverseas ?? this.state.config.maxOverseas);
+
+      this.state.config = {
+        ...this.state.config,
+        ...patch,
+        minSquadSize: nextMin,
+        maxSquadSize: nextMax,
+        maxOverseas: nextOverseas,
+      };
+
+      if (patch.startingPurseCr !== undefined) {
+        const purseLakhs = patch.startingPurseCr * 100;
+        for (const teamCode of Object.keys(this.state.teamRosters)) {
+          this.state.teamRosters[teamCode].purseRemainingLakhs = purseLakhs;
+        }
+      }
+    } else if (this.state.phase === 'AUCTION' && patch.bidTimerSeconds !== undefined) {
+      // Mid-auction config lock: only timer duration can change safely
+      this.state.config.bidTimerSeconds = patch.bidTimerSeconds;
+      if (recordTimerNotice) {
+        this.state.lastTimerConfigUpdatedAt = Date.now();
+      }
+    }
+  }
+
+  private resetAuction() {
+    this.clearAllTimers();
+    this.auctionLots = [];
+    this.state.phase = 'LOBBY';
+    this.state.isPaused = false;
+    this.state.restoredPauseNotice = false;
+    this.state.pausedRemainingMs = null;
+    this.finishedAt = null;
+    this.state.lastTimerConfigUpdatedAt = null;
+    this.state.currentLotIndex = 0;
+    this.state.currentLot = undefined;
+    this.state.setVotingState = null;
+    this.state.queuedNextSet = null;
+    this.state.upcomingSets = undefined;
+    this.state.remainingSetCounts = undefined;
+    this.state.soldLog = [];
+    this.state.teamRosters = createInitialRosters(this.state.config.startingPurseCr);
+
+    // Drop spectators on reset to lobby; keep participants & teams
+    for (const [uid, p] of Object.entries(this.state.participants)) {
+      if (p.role === 'SPECTATOR') {
+        delete this.state.participants[uid];
+      } else {
+        p.isReady = p.isHost;
+        syncParticipantRole(p);
+      }
+    }
+
+    this.persistImmediate('auction_reset');
+    this.broadcastStateSnapshot();
+  }
 
   public endAuction() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
-    if (this.lotTransitionTimeout) {
-      clearTimeout(this.lotTransitionTimeout);
-      this.lotTransitionTimeout = null;
-    }
-    if (this.setVotingTimerInterval) {
-      clearInterval(this.setVotingTimerInterval);
-      this.setVotingTimerInterval = null;
-    }
-
+    this.clearAllTimers();
     this.state.phase = 'COMPLETED';
+    this.state.isPaused = false;
+    this.state.restoredPauseNotice = false;
+    this.state.pausedRemainingMs = null;
+    this.finishedAt = new Date();
+    if (this.state.currentLot) {
+      this.state.currentLot.lotEndsAt = null;
+    }
 
     const summary = {
       totalPlayersSold: this.state.soldLog.filter((s) => s.status === 'SOLD').length,
@@ -360,14 +978,13 @@ export class MemoryRoom {
       participants: this.state.participants,
     };
 
+    this.persistImmediate('room_finished');
     this.broadcast({
       type: 'AUCTION_COMPLETED',
       summary,
     });
-
     this.broadcastStateSnapshot();
 
-    // Dispatch squad summary DMs to all managers via Discord REST API
     sendAuctionSummaryDMs(this.state).catch((err) => {
       console.error('[ROOM] Error dispatching squad summary DMs:', err);
     });
@@ -375,22 +992,21 @@ export class MemoryRoom {
 
   private startAuction() {
     this.state.phase = 'AUCTION';
+    this.state.isPaused = false;
+    this.state.restoredPauseNotice = false;
+    this.state.pausedRemainingMs = null;
     this.state.currentLotIndex = 0;
 
-    // In Fast Auction Mode (5-player squad target or <=60 Cr purse),
-    // use the rapid blitz interleaving across all core roles (M1 -> BAT1 -> AR1 -> WK1 -> FAST1 -> SPIN1)
     const isFastMode = (this.state.config.maxSquadSize || 18) <= 5 || (this.state.config.startingPurseCr || 100) <= 60;
     this.auctionLots = buildAuctionLotSequence(CANONICAL_PLAYERS, {
       seed: this.state.roomCode,
       isFastMode,
     });
-    console.log(`[ROOM ${this.state.roomCode}] Auction started in ${isFastMode ? '⚡ FAST BLITZ' : '🏏 STANDARD'} mode with ${this.auctionLots.length} player lots.`);
+    console.log(`[ROOM ${this.state.roomCode}] Auction started in ${isFastMode ? 'FAST BLITZ' : 'STANDARD'} mode with ${this.auctionLots.length} player lots.`);
 
-    this.broadcast({
-      type: 'AUCTION_STARTED',
-    });
-
+    this.broadcast({ type: 'AUCTION_STARTED' });
     this.startLot(0);
+    this.persistImmediate('auction_started');
   }
 
   private startLot(index: number) {
@@ -402,6 +1018,8 @@ export class MemoryRoom {
       clearTimeout(this.lotTransitionTimeout);
       this.lotTransitionTimeout = null;
     }
+
+    if (this.state.phase !== 'AUCTION') return;
 
     if (this.auctionLots.length === 0) {
       const isFastMode = (this.state.config.maxSquadSize || 18) <= 5 || (this.state.config.startingPurseCr || 100) <= 60;
@@ -418,12 +1036,9 @@ export class MemoryRoom {
 
     const player = this.auctionLots[index];
     const currentSetCode = player.auctionSet || 'ACCEL';
-
-    // Authoritative calculation of lot index in current set and total lots in set
     const setLots = this.auctionLots.filter((p) => (p.auctionSet || 'ACCEL') === currentSetCode);
     const setIndex = this.auctionLots.slice(0, index + 1).filter((p) => (p.auctionSet || 'ACCEL') === currentSetCode).length;
 
-    // Remaining upcoming sets starting from next lot onwards
     const upcomingSets = Array.from(
       new Set(
         this.auctionLots
@@ -433,8 +1048,16 @@ export class MemoryRoom {
       )
     );
 
+    const lotEndsAt = Date.now() + this.state.config.bidTimerSeconds * 1000;
+
     this.state.currentLotIndex = index;
     this.state.upcomingSets = upcomingSets;
+    this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, index + 1);
+    this.state.isPaused = false;
+    this.state.restoredPauseNotice = false;
+    this.state.pausedRemainingMs = null;
+    this.actedInCurrentLot.clear();
+    this.lotStartedAt = Date.now();
     this.state.currentLot = {
       player,
       lotNumber: index + 1,
@@ -446,6 +1069,7 @@ export class MemoryRoom {
       highestBidderTeam: null,
       highestBidderName: null,
       timerRemaining: this.state.config.bidTimerSeconds,
+      lotEndsAt,
       status: 'BIDDING',
       skipVotes: [],
     };
@@ -460,19 +1084,27 @@ export class MemoryRoom {
     }
 
     this.timerInterval = setInterval(() => {
-      if (!this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
-        clearInterval(this.timerInterval);
+      if (this.state.phase !== 'AUCTION' || this.state.isPaused || !this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
+        if (this.timerInterval) {
+          clearInterval(this.timerInterval);
+          this.timerInterval = null;
+        }
         return;
       }
 
-      this.state.currentLot.timerRemaining -= 1;
+      const lotEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
+      const remainingMs = lotEndsAt - Date.now();
+      const nextRemainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
 
-      if (this.state.currentLot.timerRemaining <= 0) {
-        clearInterval(this.timerInterval);
-        this.timerInterval = null;
+      if (remainingMs <= 0 || nextRemainingSec <= 0) {
+        if (this.timerInterval) {
+          clearInterval(this.timerInterval);
+          this.timerInterval = null;
+        }
+        this.state.currentLot.timerRemaining = 0;
         this.finalizeLot();
-      } else {
-        // Send lightweight timer/bid tick
+      } else if (nextRemainingSec !== this.state.currentLot.timerRemaining) {
+        this.state.currentLot.timerRemaining = nextRemainingSec;
         this.broadcast({
           type: 'BID_UPDATE',
           lotNumber: this.state.currentLot.lotNumber,
@@ -481,34 +1113,50 @@ export class MemoryRoom {
           highestBidderId: this.state.currentLot.highestBidderId || '',
           highestBidderTeam: this.state.currentLot.highestBidderTeam,
           highestBidderName: this.state.currentLot.highestBidderName,
-          timerRemaining: this.state.currentLot.timerRemaining,
+          timerRemaining: nextRemainingSec,
+          lotEndsAt: this.state.currentLot.lotEndsAt,
           skipVotes: this.state.currentLot.skipVotes,
         });
       }
-    }, 1000);
+    }, 250);
+  }
+
+  private getActiveSkipVoterPool(): Participant[] {
+    const now = Date.now();
+    return Object.values(this.state.participants).filter((p) => {
+      if (p.role === 'SPECTATOR' || !p.teamCode) return false;
+      if (this.explicitlyLeftUsers.has(p.userId)) return false;
+      if (p.connected) return true;
+      // Preserve seat protection during brief accidental disconnects
+      const droppedAt = this.disconnectedAt.get(p.userId);
+      return droppedAt !== undefined && now - droppedAt < this.options.uncontestedSkipGraceMs;
+    });
   }
 
   private handleVoteSkip(userId: string) {
+    if (this.state.phase !== 'AUCTION' || this.state.isPaused || this.state.setVotingState) {
+      return;
+    }
     if (!this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
       return;
     }
 
     const participant = this.state.participants[userId];
-    if (!participant) return;
+    if (!participant || participant.role === 'SPECTATOR') {
+      this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot vote to skip lots.' });
+      return;
+    }
+    if (!participant.teamCode) {
+      this.sendToUser(userId, { type: 'ERROR', code: 'NO_TEAM_CLAIMED', message: 'Only team owners can vote to skip or pass.' });
+      return;
+    }
 
-    const activeClaimed = Object.values(this.state.participants).filter(
-      (p) => p.connected && p.teamCode
-    );
-    const pool = activeClaimed.length > 0
-      ? activeClaimed
-      : Object.values(this.state.participants).filter((p) => p.connected);
+    this.actedInCurrentLot.add(userId);
+    const pool = this.getActiveSkipVoterPool();
 
-    // If testing alone (or no other active counter-bidders in room) and user holds highest bid:
-    // Drop the hammer immediately and award the lot!
     if (this.state.currentLot.highestBidderId === userId) {
       const others = pool.filter((p) => p.userId !== userId);
       if (others.length === 0) {
-        console.log(`[ROOM ${this.state.roomCode}] Single bidder ${userId} requested instant hammer. SOLD immediately!`);
         if (this.timerInterval) {
           clearInterval(this.timerInterval);
           this.timerInterval = null;
@@ -519,6 +1167,7 @@ export class MemoryRoom {
 
       this.sendToUser(userId, {
         type: 'ERROR',
+        code: 'HOLDING_HIGHEST_BID',
         message: 'You currently hold the highest bid. Waiting for other managers to pass or outbid.',
       });
       return;
@@ -529,11 +1178,9 @@ export class MemoryRoom {
       this.state.currentLot.skipVotes.push(userId);
     }
 
-    // Case 1: No active bid placed on player yet
     if (!this.state.currentLot.highestBidderId) {
-      const allSkipped = pool.length === 0 || pool.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
+      const allSkipped = pool.length > 0 && pool.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
       if (allSkipped) {
-        console.log(`[ROOM ${this.state.roomCode}] All participants skipped lot #${this.state.currentLot.lotNumber}. Marking UNSOLD immediately.`);
         if (this.timerInterval) {
           clearInterval(this.timerInterval);
           this.timerInterval = null;
@@ -542,11 +1189,9 @@ export class MemoryRoom {
         return;
       }
     } else {
-      // Case 2: One player has placed a bid, and all other participants skipped
       const others = pool.filter((p) => p.userId !== this.state.currentLot!.highestBidderId);
       const allOthersSkipped = others.length === 0 || others.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
       if (allOthersSkipped) {
-        console.log(`[ROOM ${this.state.roomCode}] All other participants skipped lot #${this.state.currentLot.lotNumber}. Instant SOLD to ${this.state.currentLot.highestBidderName}!`);
         if (this.timerInterval) {
           clearInterval(this.timerInterval);
           this.timerInterval = null;
@@ -556,7 +1201,6 @@ export class MemoryRoom {
       }
     }
 
-    // Broadcast updated skip votes to all clients
     this.broadcast({
       type: 'BID_UPDATE',
       lotNumber: this.state.currentLot.lotNumber,
@@ -565,100 +1209,170 @@ export class MemoryRoom {
       highestBidderTeam: this.state.currentLot.highestBidderTeam,
       highestBidderName: this.state.currentLot.highestBidderName,
       timerRemaining: this.state.currentLot.timerRemaining,
+      lotEndsAt: this.state.currentLot.lotEndsAt,
       skipVotes: this.state.currentLot.skipVotes,
     });
     this.broadcastStateSnapshot();
   }
 
-  private handlePlaceBid(userId: string, bidAmountLakhs: number) {
-    if (!this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
-      this.sendToUser(userId, { type: 'BID_REJECTED', reason: 'No active bidding lot' });
+  /**
+   * Authoritative, strictly synchronous bid validation & acceptance.
+   * Zero awaits sit between validating and mutating state.
+   */
+  private handlePlaceBid(userId: string, bidAmountLakhs: number, lotNumber?: number) {
+    if (this.state.phase !== 'AUCTION') {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'AUCTION_NOT_ACTIVE', reason: 'Auction is not live.' });
+      return;
+    }
+    if (this.state.isPaused) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'AUCTION_PAUSED', reason: 'Auction is paused by the host.' });
+      return;
+    }
+    if (this.state.setVotingState) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'SET_VOTING_ACTIVE', reason: 'Wait for inter-set voting to conclude.' });
+      return;
+    }
+
+    const lot = this.state.currentLot;
+    if (!lot || lot.status !== 'BIDDING') {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'LOT_NOT_BIDDING', reason: 'No active bidding lot.' });
+      return;
+    }
+    if (lot.lotEndsAt && Date.now() > lot.lotEndsAt) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'LOT_EXPIRED', reason: 'Too late — lot timer already expired.' });
+      return;
+    }
+    if (lotNumber !== undefined && lotNumber !== lot.lotNumber) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'STALE_LOT', reason: 'Too late — bidding moved to another lot.' });
       return;
     }
 
     const participant = this.state.participants[userId];
-    if (!participant || !participant.teamCode) {
-      this.sendToUser(userId, { type: 'BID_REJECTED', reason: 'You must select a team in the lobby to bid' });
+    if (!participant || participant.role === 'SPECTATOR') {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'SPECTATOR_READ_ONLY', reason: 'Spectators cannot place bids.' });
+      return;
+    }
+    if (!participant.teamCode) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'NO_TEAM_CLAIMED', reason: 'You must claim a team in the lobby to bid.' });
       return;
     }
 
     const team = participant.teamCode;
     const roster = this.state.teamRosters[team];
-
-    // Cannot outbid yourself
-    if (this.state.currentLot.highestBidderId === userId) {
-      this.sendToUser(userId, { type: 'BID_REJECTED', reason: 'You already hold the highest bid' });
+    if (!roster) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'INVALID_TEAM', reason: 'Team roster not found.' });
       return;
     }
 
-    // Must be higher than current highest bid
-    if (bidAmountLakhs <= this.state.currentLot.highestBidLakhs && this.state.currentLot.highestBidderId !== null) {
-      this.sendToUser(userId, { type: 'BID_REJECTED', reason: 'Bid must be higher than current highest bid' });
+    if (lot.highestBidderId === userId) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'ALREADY_LEADING', reason: 'You already hold the highest bid.' });
       return;
     }
 
-    // Validate Purse
+    const hasLeadingBid = lot.highestBidderId !== null;
+    const bidCheck = validateBidAmount({
+      amountLakhs: bidAmountLakhs,
+      basePriceLakhs: lot.player.auction.basePriceLakhs,
+      currentBidLakhs: lot.highestBidLakhs,
+      hasLeadingBid,
+    });
+
+    if (!bidCheck.valid) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: bidCheck.code, reason: bidCheck.reason });
+      return;
+    }
+
+    // Check max squad size
+    const maxSquadSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
+    if (roster.players.length >= maxSquadSize) {
+      this.sendToUser(userId, {
+        type: 'BID_REJECTED',
+        code: 'SQUAD_FULL',
+        reason: `Squad limit reached (${maxSquadSize} players maximum).`,
+      });
+      return;
+    }
+
+    // Check overseas limit
+    const isOverseas = lot.player.isOverseas || (lot.player.country !== 'India' && lot.player.country !== 'IND');
+    const currentOverseasCount = roster.players.filter(
+      (p) => p.player.isOverseas || (p.player.country !== 'India' && p.player.country !== 'IND')
+    ).length;
+    if (isOverseas && currentOverseasCount >= this.state.config.maxOverseas) {
+      this.sendToUser(userId, {
+        type: 'BID_REJECTED',
+        code: 'OVERSEAS_LIMIT',
+        reason: `Max overseas players reached (${this.state.config.maxOverseas}).`,
+      });
+      return;
+    }
+
+    // Check total purse + reserve minimum purse per remaining mandatory slot
     if (roster.purseRemainingLakhs < bidAmountLakhs) {
       this.sendToUser(userId, {
         type: 'BID_REJECTED',
+        code: 'INSUFFICIENT_PURSE',
         reason: `Insufficient purse! Remaining: ₹${(roster.purseRemainingLakhs / 100).toFixed(2)} Cr`,
       });
       return;
     }
 
-    // Validate Squad Size Limit (e.g. 5 in Fast Mode)
-    const targetSquadSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
-    if (roster.players.length >= targetSquadSize) {
+    const minSquadSize = Math.min(this.state.config.minSquadSize ?? 18, maxSquadSize);
+    const { maxAllowedBidLakhs, reserveRequiredLakhs, vacantMandatorySlotsAfterThis } = calculateMaxAllowedBidLakhs({
+      purseRemainingLakhs: roster.purseRemainingLakhs,
+      currentSquadSize: roster.players.length,
+      minSquadSize,
+      minReservePerSlotLakhs: MIN_PLAYER_BASE_PRICE_LAKHS,
+    });
+
+    if (bidAmountLakhs > maxAllowedBidLakhs) {
       this.sendToUser(userId, {
         type: 'BID_REJECTED',
-        reason: `Squad limit reached (${targetSquadSize} players maximum)`,
+        code: 'RESERVE_PURSE_REQUIRED',
+        reason: `Must reserve ₹${(reserveRequiredLakhs / 100).toFixed(2)} Cr for ${vacantMandatorySlotsAfterThis} remaining mandatory slot(s) (₹${MIN_PLAYER_BASE_PRICE_LAKHS}L min each). Max bid: ₹${(maxAllowedBidLakhs / 100).toFixed(2)} Cr.`,
       });
       return;
     }
 
-    // Validate Overseas Limit
-    const isOverseas = this.state.currentLot.player.isOverseas;
-    const currentOverseasCount = roster.players.filter((p) => p.player.isOverseas).length;
-    if (isOverseas && currentOverseasCount >= this.state.config.maxOverseas) {
-      this.sendToUser(userId, {
-        type: 'BID_REJECTED',
-        reason: `Max overseas players reached (${this.state.config.maxOverseas})`,
-      });
-      return;
-    }
+    // Apply accepted bid atomically in memory
+    this.actedInCurrentLot.add(userId);
+    lot.highestBidLakhs = bidAmountLakhs;
+    lot.highestBidderId = userId;
+    lot.highestBidderTeam = team;
+    lot.highestBidderName = participant.username;
+    lot.skipVotes = [];
 
-    // Valid Bid Accepted! Update lot and reset timer
-    this.state.currentLot.highestBidLakhs = bidAmountLakhs;
-    this.state.currentLot.highestBidderId = userId;
-    this.state.currentLot.highestBidderTeam = team;
-    this.state.currentLot.highestBidderName = participant.username;
-    this.state.currentLot.skipVotes = []; // Reset skip votes on each new bid
-
-    // Reset timer on counter-bid: in fast mode (<=6s timer), reset to exact configured timer; otherwise max(12, config)
-    this.state.currentLot.timerRemaining = this.state.config.bidTimerSeconds <= 6
+    const resetSeconds = this.state.config.bidTimerSeconds <= 6
       ? this.state.config.bidTimerSeconds
       : Math.max(12, this.state.config.bidTimerSeconds);
+    lot.timerRemaining = resetSeconds;
+    lot.lotEndsAt = Date.now() + resetSeconds * 1000;
+
+    // Schedule debounced snapshot (never blocks or awaits during bid handling)
+    this.scheduleDebouncedPersist('live_snapshot');
 
     this.broadcast({
       type: 'BID_UPDATE',
-      lotNumber: this.state.currentLot.lotNumber,
-      highestBidLakhs: this.state.currentLot.highestBidLakhs,
+      lotNumber: lot.lotNumber,
+      highestBidLakhs: lot.highestBidLakhs,
       highestBidderId: userId,
       highestBidderTeam: team,
       highestBidderName: participant.username,
-      timerRemaining: this.state.currentLot.timerRemaining,
+      timerRemaining: lot.timerRemaining,
+      lotEndsAt: lot.lotEndsAt,
       skipVotes: [],
     });
   }
 
   private finalizeLot(fastTransition = false) {
-    if (!this.state.currentLot) return;
+    if (!this.state.currentLot || this.state.phase !== 'AUCTION') return;
 
     const lot = this.state.currentLot;
+    if (lot.status !== 'BIDDING') return;
+    lot.lotEndsAt = null;
     const player = lot.player;
 
     if (lot.highestBidderId && lot.highestBidderTeam) {
-      // SOLD!
       lot.status = 'SOLD';
       const roster = this.state.teamRosters[lot.highestBidderTeam];
       roster.purseRemainingLakhs -= lot.highestBidLakhs;
@@ -681,7 +1395,6 @@ export class MemoryRoom {
         priceLakhs: lot.highestBidLakhs,
       });
     } else {
-      // UNSOLD!
       lot.status = 'UNSOLD';
       this.state.soldLog.push({
         player,
@@ -696,9 +1409,9 @@ export class MemoryRoom {
       });
     }
 
+    this.persistImmediate('lot_finalized');
     this.broadcastStateSnapshot();
 
-    // Check if all claimed teams have completed their squad target (e.g. 5 in Fast Mode)
     const claimedTeams = Object.keys(this.state.teamAssignments);
     const targetSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
     const allTeamsFull =
@@ -708,32 +1421,24 @@ export class MemoryRoom {
         return r && r.players.length >= targetSize;
       });
 
-    if (allTeamsFull) {
-      console.log(`[ROOM ${this.state.roomCode}] All claimed teams have filled their squads (${targetSize} players). Concluding auction!`);
+    const celebrationMs = this.options.celebrationDelayMs
+      ? (fastTransition
+          ? (this.state.config.bidTimerSeconds <= 6 ? 900 : 1200)
+          : (this.state.config.bidTimerSeconds <= 6 ? 2000 : this.options.celebrationDelayMs))
+      : 0;
+
+    if (allTeamsFull || this.state.currentLotIndex + 1 >= this.auctionLots.length) {
       this.lotTransitionTimeout = setTimeout(() => {
         this.endAuction();
-      }, fastTransition ? 1200 : 3000);
+      }, celebrationMs);
       return;
     }
 
     const nextLotIndex = this.state.currentLotIndex + 1;
-    if (nextLotIndex >= this.auctionLots.length) {
-      this.lotTransitionTimeout = setTimeout(() => {
-        this.endAuction();
-      }, fastTransition ? 1200 : 3000);
-      return;
-    }
-
-    const celebrationMs = fastTransition
-      ? (this.state.config.bidTimerSeconds <= 6 ? 900 : 1200)
-      : (this.state.config.bidTimerSeconds <= 6 ? 2000 : 3500);
-
-    // Check if the current set has completed!
     const currentSet = lot.player.auctionSet;
     const nextPlayer = this.auctionLots[nextLotIndex];
     const nextSet = nextPlayer?.auctionSet;
 
-    // Remaining sets from next lot onwards
     const remainingSets: string[] = Array.from(
       new Set(
         this.auctionLots
@@ -743,7 +1448,6 @@ export class MemoryRoom {
       )
     );
 
-    // If host has queued a specific next set, reorder lots to bring that set forward immediately!
     if (this.state.queuedNextSet && currentSet && nextSet && currentSet !== nextSet) {
       const selectedSet = this.state.queuedNextSet;
       this.state.queuedNextSet = null;
@@ -757,7 +1461,6 @@ export class MemoryRoom {
           ...setPlayers,
           ...otherPlayers,
         ];
-        console.log(`[ROOM ${this.state.roomCode}] Host queued set ${selectedSet} activated. ${setPlayers.length} players moved to front.`);
       }
 
       this.lotTransitionTimeout = setTimeout(() => {
@@ -766,9 +1469,7 @@ export class MemoryRoom {
       return;
     }
 
-    // If set finished and multiple remaining sets exist, initiate democratic set voting!
     if (currentSet && nextSet && currentSet !== nextSet && remainingSets.length > 1) {
-      console.log(`[ROOM ${this.state.roomCode}] Set ${currentSet} completed. Starting voting for next set among [${remainingSets.join(', ')}]`);
       this.lotTransitionTimeout = setTimeout(() => {
         this.startSetVoting(currentSet, remainingSets, nextLotIndex);
       }, celebrationMs);
@@ -780,6 +1481,7 @@ export class MemoryRoom {
   }
 
   private startSetVoting(currentSetFinished: string, eligibleSets: string[], nextLotIndex: number) {
+    if (this.state.phase !== 'AUCTION') return;
     if (this.timerInterval) {
       clearInterval(this.timerInterval);
       this.timerInterval = null;
@@ -791,7 +1493,7 @@ export class MemoryRoom {
 
     this.state.setVotingState = {
       currentSetFinished,
-      timerRemaining: 10, // 10s voting window
+      timerRemaining: this.options.setVotingDurationSec,
       eligibleSets,
       votes: {},
       winningSet: null,
@@ -806,17 +1508,21 @@ export class MemoryRoom {
     this.broadcastStateSnapshot();
 
     this.setVotingTimerInterval = setInterval(() => {
-      if (!this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
-        clearInterval(this.setVotingTimerInterval);
-        this.setVotingTimerInterval = null;
+      if (this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
+        if (this.setVotingTimerInterval) {
+          clearInterval(this.setVotingTimerInterval);
+          this.setVotingTimerInterval = null;
+        }
         return;
       }
 
       this.state.setVotingState.timerRemaining -= 1;
 
       if (this.state.setVotingState.timerRemaining <= 0) {
-        clearInterval(this.setVotingTimerInterval);
-        this.setVotingTimerInterval = null;
+        if (this.setVotingTimerInterval) {
+          clearInterval(this.setVotingTimerInterval);
+          this.setVotingTimerInterval = null;
+        }
         this.resolveSetVoting(nextLotIndex);
       } else {
         this.broadcast({
@@ -829,14 +1535,37 @@ export class MemoryRoom {
   }
 
   private handleVoteNextSet(userId: string, setCode: string) {
-    if (!this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
+    const participant = this.state.participants[userId];
+    if (!participant || participant.role === 'SPECTATOR') {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'SPECTATOR_READ_ONLY',
+        message: 'Spectators cannot vote on the next auction set.',
+      });
+      return;
+    }
+    if (!participant.teamCode) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NO_TEAM_CLAIMED',
+        message: 'Only active team owners can vote on the next auction set.',
+      });
+      return;
+    }
+    if (this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
       return;
     }
     if (!this.state.setVotingState.eligibleSets.includes(setCode)) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'INVALID_SET_CODE',
+        message: 'Set is not eligible for voting.',
+      });
       return;
     }
 
     this.state.setVotingState.votes[userId] = setCode;
+    this.scheduleActivityPersist('vote_next_set');
 
     this.broadcast({
       type: 'SET_VOTING_STATE',
@@ -844,9 +1573,7 @@ export class MemoryRoom {
     });
     this.broadcastStateSnapshot();
 
-    // If all active managers have cast their vote, resolve immediately!
-    const activeClaimed = Object.values(this.state.participants).filter((p) => p.connected && p.teamCode);
-    const pool = activeClaimed.length > 0 ? activeClaimed : Object.values(this.state.participants).filter((p) => p.connected);
+    const pool = this.getActiveSkipVoterPool();
     if (pool.length > 0 && pool.every((p) => this.state.setVotingState!.votes[p.userId])) {
       if (this.setVotingTimerInterval) {
         clearInterval(this.setVotingTimerInterval);
@@ -857,15 +1584,13 @@ export class MemoryRoom {
   }
 
   private resolveSetVoting(nextLotIndex: number) {
-    if (!this.state.setVotingState) return;
+    if (!this.state.setVotingState || this.state.phase !== 'AUCTION') return;
 
     const { votes, eligibleSets } = this.state.setVotingState;
-    const activeClaimed = Object.values(this.state.participants).filter((p) => p.connected && p.teamCode);
-    const pool = activeClaimed.length > 0 ? activeClaimed : Object.values(this.state.participants).filter((p) => p.connected);
+    const pool = this.getActiveSkipVoterPool();
     const totalVoters = Math.max(1, pool.length);
-    const requiredMajority = Math.floor(totalVoters / 2) + 1; // Strict majority (> 50%)
+    const requiredMajority = Math.floor(totalVoters / 2) + 1;
 
-    // Tally votes
     const tally: Record<string, number> = {};
     for (const set of Object.values(votes)) {
       tally[set] = (tally[set] || 0) + 1;
@@ -886,18 +1611,12 @@ export class MemoryRoom {
     }
 
     const defaultNextSet = eligibleSets[0];
-
-    let winningSet: string;
+    let winningSet = defaultNextSet;
     let hasMajority = false;
 
     if (topSet && !isTie && topVotes >= requiredMajority) {
       winningSet = topSet;
       hasMajority = true;
-      console.log(`[ROOM ${this.state.roomCode}] Set voting result: Set ${winningSet} won with MAJORITY (${topVotes}/${totalVoters} votes).`);
-    } else {
-      winningSet = defaultNextSet;
-      hasMajority = false;
-      console.log(`[ROOM ${this.state.roomCode}] Set voting result: No majority achieved. Continuing with default set ${winningSet}.`);
     }
 
     this.state.setVotingState.status = 'RESOLVED';
@@ -910,18 +1629,20 @@ export class MemoryRoom {
     });
     this.broadcastStateSnapshot();
 
-    // If a non-default set won with a majority, re-order remaining lots!
     if (hasMajority && winningSet !== defaultNextSet) {
       const finishedLots = this.auctionLots.slice(0, nextLotIndex);
       const remainingLots = this.auctionLots.slice(nextLotIndex);
       const chosenLots = remainingLots.filter((p) => p.auctionSet === winningSet);
       const otherLots = remainingLots.filter((p) => p.auctionSet !== winningSet);
-
       this.auctionLots = [...finishedLots, ...chosenLots, ...otherLots];
     }
 
-    // Hold resolution announcement for 2.5s, then advance to next lot
-    setTimeout(() => {
+    if (this.setVotingResolveTimeout) {
+      clearTimeout(this.setVotingResolveTimeout);
+    }
+    this.setVotingResolveTimeout = setTimeout(() => {
+      this.setVotingResolveTimeout = null;
+      if (this.isDisposed || this.state.phase !== 'AUCTION') return;
       this.state.setVotingState = null;
       this.broadcast({
         type: 'SET_VOTING_STATE',
@@ -929,7 +1650,12 @@ export class MemoryRoom {
       });
       this.broadcastStateSnapshot();
       this.startLot(nextLotIndex);
-    }, 2500);
+    }, this.options.setVotingResolveDelayMs);
+  }
+
+  public isIdleExpired(now = Date.now()): boolean {
+    if (this.connections.size > 0) return false;
+    return now - this.lastActivityAt > this.options.idleExpiryMs;
   }
 
   public broadcast(msg: ServerMessage) {
@@ -969,13 +1695,20 @@ export class MemoryRoom {
   }
 }
 
-// In-memory Room Registry for active rooms
 export class RoomManager {
   private static instance: RoomManager;
   private roomsByCode: Map<string, MemoryRoom> = new Map();
   private roomsById: Map<string, MemoryRoom> = new Map();
+  private sweepInterval: ReturnType<typeof setInterval> | null = null;
+  private persistence: RoomPersistenceQueue | null = null;
 
-  private constructor() {}
+  private constructor() {
+    this.sweepInterval = setInterval(() => {
+      this.sweepIdleRooms();
+    }, 60_000);
+    // Do not prevent tests or short processes from exiting
+    this.sweepInterval.unref?.();
+  }
 
   public static getInstance(): RoomManager {
     if (!RoomManager.instance) {
@@ -984,36 +1717,130 @@ export class RoomManager {
     return RoomManager.instance;
   }
 
-  public createRoom(hostId: string, roomCode?: string, config?: Partial<AuctionConfig>): MemoryRoom {
-    const code = (roomCode || `XI-${Math.floor(1000 + Math.random() * 9000)}`).toUpperCase();
+  public setPersistence(persistence: RoomPersistenceQueue | null) {
+    this.persistence = persistence;
+    for (const room of this.roomsByCode.values()) {
+      room.setPersistence(persistence);
+    }
+  }
+
+  public getPersistence(): RoomPersistenceQueue | null {
+    return this.persistence;
+  }
+
+  public async restoreUnfinishedRooms(
+    staleThresholdMs = 30_000,
+    options?: RoomLifecycleOptions
+  ): Promise<number> {
+    const repo = this.persistence?.getRepository();
+    if (!repo || !this.persistence) return 0;
+
+    const docs = await repo.findRestorableRooms({
+      currentInstanceId: this.persistence.instanceId,
+      staleThresholdMs,
+    });
+
+    let restoredCount = 0;
+    for (const doc of docs) {
+      if (this.roomsByCode.has(doc.code)) continue;
+      const room = MemoryRoom.hydrateFromDocument(doc, this.persistence, options);
+      await repo.claimOwnership(doc.code, this.persistence.instanceId, room.version);
+      this.roomsByCode.set(doc.code, room);
+      this.roomsById.set(doc._id, room);
+      restoredCount += 1;
+    }
+    if (restoredCount > 0) {
+      console.log(`[ROOM RESTORE] Restored ${restoredCount} unfinished room(s) into memory.`);
+    }
+    return restoredCount;
+  }
+
+  public async flushPersistence(timeoutMs = 5000): Promise<void> {
+    if (!this.persistence) return;
+    const builders = new Map<string, () => RoomDocument | null>();
+    for (const [code, room] of this.roomsByCode.entries()) {
+      builders.set(code, () => room.toPersistenceDocument(true));
+    }
+    await this.persistence.flushPending(builders, timeoutMs);
+  }
+
+  private generateUniqueCode(): string {
+    for (let i = 0; i < 50; i++) {
+      const code = `XI-${Math.floor(1000 + Math.random() * 9000)}`;
+      if (!this.roomsByCode.has(code)) return code;
+    }
+    // Expand namespace fallback if 4-digit pool ever nears saturation
+    let code: string;
+    do {
+      code = `XI-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    } while (this.roomsByCode.has(code));
+    return code;
+  }
+
+  public createRoom(
+    hostId: string,
+    requestedCode?: string,
+    config?: Partial<AuctionConfig>,
+    options?: RoomLifecycleOptions,
+    hostUsername?: string
+  ): MemoryRoom {
+    let code = requestedCode ? requestedCode.trim().toUpperCase() : this.generateUniqueCode();
+    if (this.roomsByCode.has(code)) {
+      if (requestedCode) {
+        throw new Error(`Room code ${code} already exists`);
+      }
+      code = this.generateUniqueCode();
+    }
+
     const id = `room_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const room = new MemoryRoom(id, code, hostId, config);
+    const room = new MemoryRoom(id, code, hostId, config, options, this.persistence);
+    if (hostUsername) {
+      room.state.participants[hostId] = {
+        userId: hostId,
+        username: sanitizeUsername(hostUsername, 'Host'),
+        role: 'HOST',
+        teamCode: null,
+        teamName: null,
+        isHost: true,
+        isReady: true,
+        connected: false,
+        joinedAt: Date.now(),
+      };
+    }
 
     this.roomsByCode.set(code, room);
     this.roomsById.set(id, room);
+    this.persistence?.enqueueCreate(room.toPersistenceDocument(false), 'room_created');
     return room;
   }
 
   public getRoomByCode(code: string): MemoryRoom | undefined {
-    return this.roomsByCode.get(code.toUpperCase());
+    return this.roomsByCode.get(code.trim().toUpperCase());
   }
 
   public deleteRoom(code: string) {
-    const clean = code.toUpperCase();
+    const clean = code.trim().toUpperCase();
     const room = this.roomsByCode.get(clean);
     if (room) {
       this.roomsById.delete(room.state.roomId);
       this.roomsByCode.delete(clean);
-      console.log(`[ROOM REGISTRY] Deleted room ${clean}`);
+    }
+  }
+
+  public sweepIdleRooms(now = Date.now()) {
+    for (const [code, room] of this.roomsByCode.entries()) {
+      if (room.isIdleExpired(now)) {
+        room.discardRoom('Room closed due to inactivity');
+        this.deleteRoom(code);
+      }
     }
   }
 
   public findOngoingRoomForUser(userId: string): MemoryRoom | undefined {
-    // Find any room currently in AUCTION phase where this user is a participant
     for (const room of this.roomsByCode.values()) {
-      if (room.state.phase === 'AUCTION') {
+      if (room.state.phase === 'LOBBY' || room.state.phase === 'AUCTION') {
         const participant = room.state.participants[userId];
-        if (participant) {
+        if (participant && participant.role !== 'SPECTATOR') {
           return room;
         }
       }
@@ -1021,10 +1848,15 @@ export class RoomManager {
     return undefined;
   }
 
-  public getOrCreateRoom(code: string, hostId: string = ''): MemoryRoom {
-    const cleanCode = code.toUpperCase();
-    const existing = this.roomsByCode.get(cleanCode);
-    if (existing) return existing;
-    return this.createRoom(hostId, cleanCode);
+  public clearAllForTest() {
+    for (const room of this.roomsByCode.values()) {
+      room.discardRoom('Test cleanup', false);
+    }
+    this.persistence?.setRepository(null);
+    this.persistence = null;
+    this.roomsByCode.clear();
+    this.roomsById.clear();
   }
 }
+
+export { getDefaultBidIncrementLakhs };

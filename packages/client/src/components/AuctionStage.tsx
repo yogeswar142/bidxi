@@ -1,5 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Player, RoomState, buildAuctionLotSequence, AUCTION_SET_MAP } from '@ipl-mock-auction/shared';
+import {
+  Player,
+  RoomState,
+  buildAuctionLotSequence,
+  AUCTION_SET_MAP,
+  MIN_PLAYER_BASE_PRICE_LAKHS,
+  getDefaultBidIncrementLakhs,
+  getQuickBidIncrementsLakhs,
+  getNextBidAmountLakhs,
+  calculateMaxAllowedBidLakhs,
+} from '@ipl-mock-auction/shared';
 import styles from './AuctionStage.module.css';
 import { PlayerCard } from './PlayerCard';
 import { formatPriceLakhs, IPL_TEAM_COLORS, IPL_TEAM_FULL_NAMES, getReadableTeamTextColor } from '../utils/playerArchetype';
@@ -56,6 +66,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   const [mobileDrawer, setMobileDrawer] = useState<'NONE' | 'FEED' | 'WAR_ROOM'>('NONE');
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [hostTimerNotice, setHostTimerNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // If live room state is provided, use authoritative server lot; else fallback to solo practice mode
   const isMultiplayer = Boolean(roomState && roomState.currentLot);
@@ -103,7 +114,11 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     : 'NO BIDS YET';
 
   const secondsRemaining = isMultiplayer && currentLot
-    ? currentLot.timerRemaining
+    ? (roomState?.isPaused
+        ? currentLot.timerRemaining
+        : currentLot.lotEndsAt
+          ? Math.max(0, Math.ceil((currentLot.lotEndsAt - nowMs) / 1000))
+          : currentLot.timerRemaining)
     : soloTimer;
 
   const lotStatus = isMultiplayer && currentLot
@@ -113,6 +128,15 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   const lotNumber = isMultiplayer && currentLot
     ? currentLot.lotNumber
     : soloIndex + 1;
+
+  useEffect(() => {
+    if (!isMultiplayer || roomState?.isPaused || lotStatus !== 'BIDDING' || !currentLot?.lotEndsAt) {
+      return;
+    }
+    setNowMs(Date.now());
+    const tick = setInterval(() => setNowMs(Date.now()), 250);
+    return () => clearInterval(tick);
+  }, [isMultiplayer, roomState?.isPaused, lotStatus, currentLot?.lotEndsAt]);
 
   // Determine user's claimed team
   const myTeamCode = useMemo(() => {
@@ -127,9 +151,14 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   }, [myTeamCode, roomState]);
 
   const isHost = useMemo(() => {
-    if (!user || !roomState) return true;
-    return roomState.hostId === user.id || Object.keys(roomState.participants || {}).length <= 1;
-  }, [user, roomState]);
+    if (!isMultiplayer) return true;
+    if (!user || !roomState) return false;
+    return roomState.hostId === user.id;
+  }, [isMultiplayer, user, roomState]);
+
+  const isSpectator = Boolean(
+    isMultiplayer && user && roomState?.participants?.[user.id]?.role === 'SPECTATOR'
+  );
 
   const isAuctionCompleted = roomState?.phase === 'COMPLETED';
 
@@ -194,7 +223,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
 
     if (userHoldsBid && currentBid < maxValuation && soloTimer >= 4 && soloTimer <= 11) {
       if (Math.random() < 0.42) {
-        const inc = currentBid >= 1000 ? 50 : 25;
+        const inc = getDefaultBidIncrementLakhs(currentBid);
         const nextBid = currentBid + inc;
         const availableBots = RIVAL_TEAMS.filter((t) => t !== soloBidderTeam);
         const randomTeam = availableBots[Math.floor(Math.random() * availableBots.length)] || 'CSK';
@@ -261,10 +290,18 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     return () => clearTimeout(advanceTimer);
   }, [isMultiplayer, soloStatus, practiceLots.length]);
 
-  const handlePlaceBid = (incrementLakhs: number) => {
-    const targetBid = currentBidLakhs + incrementLakhs;
+  const hasLeadingBid = Boolean(highestBidderTeam);
+
+  const handlePlaceBid = (incrementLakhs?: number) => {
+    if (!currentPlayer) return;
+    const targetBid = getNextBidAmountLakhs({
+      basePriceLakhs: currentPlayer.auction.basePriceLakhs,
+      currentBidLakhs,
+      hasLeadingBid,
+      incrementLakhs,
+    });
     if (roomClient && isMultiplayer) {
-      roomClient.placeBid(targetBid);
+      roomClient.placeBid(targetBid, lotNumber);
     } else if (!isMultiplayer) {
       if (targetBid > soloPurseLakhs) {
         alert('Insufficient practice purse remaining!');
@@ -335,11 +372,11 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
       return { requiredSkipVotes: 1, currentSkipCount: 0, isSoloOrUncontested: true };
     }
     const activeClaimed = Object.values(roomState?.participants || {}).filter(
-      (p) => p.connected && p.teamCode
+      (p) => p.teamCode && p.role !== 'SPECTATOR'
     );
     const voterPool = activeClaimed.length > 0
       ? activeClaimed
-      : Object.values(roomState?.participants || {}).filter((p) => p.connected);
+      : Object.values(roomState?.participants || {}).filter((p) => p.connected && p.role !== 'SPECTATOR');
 
     const isBidActive = Boolean(currentLot?.highestBidderId);
     const eligibleOtherVoters = isBidActive
@@ -353,14 +390,14 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     };
   }, [isMultiplayer, roomState?.participants, currentLot?.highestBidderId, skipVotes.length]);
 
-  // Watch for host timer updates
+  // Watch for explicit host timer updates mid-auction
   useEffect(() => {
-    if (roomState?.config?.bidTimerSeconds) {
+    if (isMultiplayer && roomState?.lastTimerConfigUpdatedAt && roomState?.config?.bidTimerSeconds) {
       setHostTimerNotice(`Upcoming lots timer: ${roomState.config.bidTimerSeconds}s`);
       const t = setTimeout(() => setHostTimerNotice(null), 3500);
       return () => clearTimeout(t);
     }
-  }, [roomState?.config?.bidTimerSeconds]);
+  }, [isMultiplayer, roomState?.lastTimerConfigUpdatedAt, roomState?.config?.bidTimerSeconds]);
 
   // Set definitions and pool progress
   const currentSetDef = useMemo(() => {
@@ -403,13 +440,11 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     audioManager.playClickSound();
 
     if (isMultiplayer) {
-      // In multiplayer: if host or single bidder wants instant hammer/skip
-      if (isHost && (isMyBid || hasVotedSkip || isSoloOrUncontested)) {
-        roomClient?.forceSkipLot();
-      } else if (isMyBid && isSoloOrUncontested) {
+      // Only genuinely solo/uncontested bidder may force-hammer via bid bar; otherwise use democratic vote/pass
+      if (isSoloOrUncontested && (isMyBid || isHost)) {
         roomClient?.forceSkipLot();
       } else {
-        if (isMyBid && !isSoloOrUncontested) return;
+        if (isMyBid) return;
         roomClient?.voteSkip();
       }
     } else {
@@ -459,6 +494,43 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   ).length;
   const squadTargetMax = isMultiplayer ? roomState?.config?.maxSquadSize : undefined;
   const overseasTargetMax = isMultiplayer ? roomState?.config?.maxOverseas : undefined;
+
+  const allowedQuickIncrements = getQuickBidIncrementsLakhs(currentBidLakhs);
+  const primaryNextBidLakhs = currentPlayer
+    ? getNextBidAmountLakhs({
+        basePriceLakhs: currentPlayer.auction.basePriceLakhs,
+        currentBidLakhs,
+        hasLeadingBid,
+      })
+    : currentBidLakhs;
+
+  const mySquadSize = myRoster?.players?.length ?? 0;
+  const maxSquadSizeCfg = roomState?.config?.maxSquadSize ?? 25;
+  const minSquadSizeCfg = Math.min(roomState?.config?.minSquadSize ?? 18, maxSquadSizeCfg);
+  const maxOverseasCfg = roomState?.config?.maxOverseas ?? 8;
+  const isCurrentOverseas = Boolean(
+    currentPlayer && (currentPlayer.isOverseas || (currentPlayer.country !== 'India' && currentPlayer.country !== 'IND'))
+  );
+  const isSquadFull = isMultiplayer && mySquadSize >= maxSquadSizeCfg;
+  const isOverseasFull = isMultiplayer && isCurrentOverseas && overseasCount >= maxOverseasCfg;
+  const maxAllowedBidInfo = calculateMaxAllowedBidLakhs({
+    purseRemainingLakhs: myRoster?.purseRemainingLakhs ?? 0,
+    currentSquadSize: mySquadSize,
+    minSquadSize: minSquadSizeCfg,
+    minReservePerSlotLakhs: MIN_PLAYER_BASE_PRICE_LAKHS,
+  });
+  const isBidBlockedByState =
+    isSold ||
+    isUnsold ||
+    (isMultiplayer &&
+      (!myTeamCode ||
+        isSpectator ||
+        Boolean(roomState?.isPaused) ||
+        Boolean(roomState?.setVotingState) ||
+        isSquadFull ||
+        isOverseasFull));
+  const canAffordBidAmount = (targetLakhs: number) =>
+    !isMultiplayer ? targetLakhs <= soloPurseLakhs : targetLakhs <= maxAllowedBidInfo.maxAllowedBidLakhs;
 
   if (!currentPlayer) {
     return <div className={styles.stageContainer}>No players found in auction pool.</div>;
@@ -828,7 +900,13 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                     : ''
                 }`}
               >
-                {isSold ? 'SOLD!' : isUnsold ? 'UNSOLD' : `${String(Math.max(0, secondsRemaining)).padStart(2, '0')}s`}
+                {isSold
+                  ? 'SOLD!'
+                  : isUnsold
+                  ? 'UNSOLD'
+                  : isMultiplayer && roomState?.isPaused
+                  ? 'PAUSED'
+                  : `${String(Math.max(0, secondsRemaining)).padStart(2, '0')}s`}
               </div>
               <div className={styles.timerMeterTrack} aria-hidden="true">
                 <div
@@ -938,13 +1016,61 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               </div>
             )}
 
-            {hostTimerNotice && !isSold && !isUnsold && (
+            {isMultiplayer && roomState?.isPaused && !isSold && !isUnsold && (
+              <div className={styles.hostTimerNoticeBanner}>
+                <IconPause size={13} />
+                <span>
+                  {roomState?.restoredPauseNotice
+                    ? 'Room restored, waiting for host to resume'
+                    : 'Auction paused by host'}
+                </span>
+              </div>
+            )}
+
+            {hostTimerNotice && !isSold && !isUnsold && !roomState?.isPaused && (
               <div className={styles.hostTimerNoticeBanner}>
                 <IconClock size={13} />
                 <span>{hostTimerNotice}</span>
               </div>
             )}
           </div>
+
+          {/* Host-Only Multiplayer Control Bar */}
+          {isMultiplayer && isHost && !isAuctionCompleted && (
+            <div className={styles.cycleRow} role="toolbar" aria-label="Host auction controls">
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${roomState?.isPaused ? styles.cycleBtnActive : ''}`}
+                onClick={() => (roomState?.isPaused ? roomClient?.resumeAuction() : roomClient?.pauseAuction())}
+                title={roomState?.isPaused ? 'Resume live auction timer' : 'Pause live auction timer'}
+              >
+                {roomState?.isPaused ? <IconPlay size={13} /> : <IconPause size={13} />}
+                <span>{roomState?.isPaused ? 'RESUME' : 'PAUSE'}</span>
+              </button>
+              <span className={`${styles.cycleLotReadout} tabular-nums`}>
+                LOT #{lotNumber}
+              </span>
+              <button
+                type="button"
+                className={styles.cycleBtn}
+                onClick={() => roomClient?.advanceLot()}
+                disabled={Boolean(roomState?.isPaused)}
+                title="Finalize or advance immediately to the next lot"
+              >
+                <span>NEXT LOT</span>
+                <IconNext size={13} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${styles.cycleBtnMuted}`}
+                onClick={() => roomClient?.resetAuction()}
+                title="Reset auction back to team selection lobby"
+              >
+                <IconReset size={13} />
+                <span>RESET</span>
+              </button>
+            </div>
+          )}
 
           {/* Solo Practice Mode Unified Control Bar (Leave removed; lives in Header) */}
           {!isMultiplayer && (
@@ -1023,30 +1149,34 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
           {/* Real-time Bid Control Bar */}
           <div className={styles.controlsBar}>
             <div className={styles.incrementRow}>
-              <button
-                type="button"
-                className={styles.incrementBtn}
-                onClick={() => handlePlaceBid(20)}
-                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode)}
-              >
-                + ₹20L
-              </button>
-              <button
-                type="button"
-                className={styles.incrementBtn}
-                onClick={() => handlePlaceBid(50)}
-                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode)}
-              >
-                + ₹50L
-              </button>
-              <button
-                type="button"
-                className={styles.incrementBtn}
-                onClick={() => handlePlaceBid(100)}
-                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode)}
-              >
-                + ₹1.00 CR
-              </button>
+              {[
+                { step: 20, label: '+ ₹20L' },
+                { step: 50, label: '+ ₹50L' },
+                { step: 100, label: '+ ₹1.00 CR' },
+              ].map(({ step, label }) => {
+                const isAllowed =
+                  hasLeadingBid &&
+                  allowedQuickIncrements.includes(step) &&
+                  canAffordBidAmount(currentBidLakhs + step);
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    className={styles.incrementBtn}
+                    onClick={() => handlePlaceBid(step)}
+                    disabled={isBidBlockedByState || isMyBid || !isAllowed}
+                    title={
+                      !hasLeadingBid
+                        ? 'Opening bid must match base price'
+                        : !allowedQuickIncrements.includes(step)
+                        ? 'Minimum raise at ₹10 Cr+ is +₹50L'
+                        : label
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
 
             <div className={styles.bidActionRow}>
@@ -1059,20 +1189,32 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                     ? styles.bidPaddleOutbid
                     : ''
                 }`}
-                onClick={() => handlePlaceBid(25)}
-                disabled={isSold || isUnsold || (isMultiplayer && !myTeamCode) || isMyBid}
+                onClick={() => handlePlaceBid()}
+                disabled={isBidBlockedByState || isMyBid || !canAffordBidAmount(primaryNextBidLakhs)}
               >
                 <IconGavel size={20} className={styles.bidGavelIcon} />
                 <span className="tabular-nums">
-                  {isMultiplayer && !myTeamCode
-                    ? 'SELECT A TEAM IN LOBBY TO BID'
+                  {isSpectator
+                    ? 'SPECTATOR MODE · READ ONLY'
+                    : isMultiplayer && !myTeamCode
+                    ? 'SPECTATE ONLY · NO TEAM CLAIMED'
+                    : isMultiplayer && roomState?.isPaused
+                    ? 'AUCTION PAUSED BY HOST'
                     : isSold
                     ? 'NEXT LOT STARTING...'
                     : isUnsold
                     ? 'UNSOLD · NEXT LOT...'
                     : isMyBid
                     ? `YOU HOLD BID (${highestBidderTeam}) · ${formatPriceLakhs(currentBidLakhs)}`
-                    : `BID ${formatPriceLakhs(currentBidLakhs + 25)}`}
+                    : isSquadFull
+                    ? `SQUAD FULL (${mySquadSize}/${maxSquadSizeCfg})`
+                    : isOverseasFull
+                    ? `OVERSEAS LIMIT (${overseasCount}/${maxOverseasCfg})`
+                    : !canAffordBidAmount(primaryNextBidLakhs)
+                    ? `MAX BID ${formatPriceLakhs(maxAllowedBidInfo.maxAllowedBidLakhs)} (RESERVE)`
+                    : hasLeadingBid
+                    ? `BID ${formatPriceLakhs(primaryNextBidLakhs)}`
+                    : `OPEN BID ${formatPriceLakhs(primaryNextBidLakhs)} (BASE)`}
                 </span>
               </button>
 
@@ -1080,11 +1222,20 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                 type="button"
                 className={`${styles.skipLotBtn} ${
                   hasVotedSkip ? styles.skipLotBtnVoted : ''
-                } ${isMyBid && !isSoloOrUncontested && !isHost ? styles.skipLotBtnDisabled : ''}`}
+                } ${isMyBid && !isSoloOrUncontested ? styles.skipLotBtnDisabled : ''}`}
                 onClick={handleSkipClick}
-                disabled={isSold || isUnsold || (isMultiplayer && isMyBid && !isSoloOrUncontested && !isHost)}
+                disabled={
+                  isSold ||
+                  isUnsold ||
+                  Boolean(roomState?.isPaused) ||
+                  isSpectator ||
+                  (isMultiplayer && !myTeamCode && !isHost) ||
+                  (isMultiplayer && isMyBid && !isSoloOrUncontested)
+                }
                 title={
-                  isMyBid && (isSoloOrUncontested || isHost)
+                  isSpectator
+                    ? 'Spectators cannot vote to skip'
+                    : isMyBid && isSoloOrUncontested
                     ? 'Instant hammer down! Win this lot immediately.'
                     : isMyBid
                     ? 'You currently hold the highest bid'
@@ -1096,7 +1247,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                 }
               >
                 <span className={styles.skipBtnIcon}>
-                  {isMyBid && (isSoloOrUncontested || isHost) ? (
+                  {isMyBid && isSoloOrUncontested ? (
                     <IconGavel size={16} />
                   ) : isMyBid ? (
                     <IconCrown size={16} />
@@ -1109,7 +1260,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                 <span className={styles.skipBtnText}>
                   {isMultiplayer
                     ? isMyBid
-                      ? isSoloOrUncontested || isHost
+                      ? isSoloOrUncontested
                         ? 'HAMMER (WIN NOW)'
                         : 'HOLDING BID'
                       : hasVotedSkip
@@ -1206,8 +1357,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
             <div className={styles.dmSentNotice}>
               <IconMail size={20} className={styles.dmSentIcon} />
               <div>
-                <strong>Discord DM Report Sent:</strong>
-                <div className={styles.dmSentSub}>Your full franchise squad and purse summary has been delivered to your DMs!</div>
+                <strong>Squad Summary Ready:</strong>
+                <div className={styles.dmSentSub}>View your full squad report on the Tactical Pitch (Discord DMs send automatically when bot DMs are enabled).</div>
               </div>
             </div>
 
@@ -1310,12 +1461,13 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                   const isMyVote = Boolean(user?.id && roomState.setVotingState!.votes[user.id] === setCode);
 
                   return (
-                    <button
-                      key={setCode}
-                      type="button"
-                      className={`${styles.setOptionCard} ${isMyVote ? styles.setOptionActive : ''}`}
-                      onClick={() => roomClient?.voteNextSet(setCode)}
-                    >
+                      <button
+                        key={setCode}
+                        type="button"
+                        className={`${styles.setOptionCard} ${isMyVote ? styles.setOptionActive : ''}`}
+                        onClick={() => roomClient?.voteNextSet(setCode)}
+                        disabled={isSpectator || (!myTeamCode && !isHost)}
+                      >
                       <div className={styles.setOptionTop}>
                         <span className={styles.setOptionCode}>SET {setCode}</span>
                         <span className={`${styles.setOptionVotes} ${voteCount > 0 ? styles.hasVotes : ''} tabular-nums`}>

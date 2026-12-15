@@ -66,6 +66,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   const handleSelectTeam = (code: string) => {
     if (!client || !user) return;
+    if (isSpectator) {
+      setErrorMessage('You joined as a read-only spectator after the auction started.');
+      setTimeout(() => setErrorMessage(null), 3000);
+      return;
+    }
+    if (isAuctionInProgress) {
+      setErrorMessage('Teams are locked once the auction has started.');
+      setTimeout(() => setErrorMessage(null), 3000);
+      return;
+    }
     const currentOwner = roomState?.teamAssignments?.[code];
     if (currentOwner === user.id) {
       client.unclaimTeam();
@@ -83,21 +93,30 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   }, [user, roomState]);
 
   const isHost = useMemo(() => {
-    if (!user || !roomState) return true; // Default fallback to host
-    return roomState.hostId === user.id || Object.keys(roomState.participants || {}).length <= 1;
+    if (!user || !roomState) return false;
+    return roomState.hostId === user.id;
   }, [user, roomState]);
 
-  const isAuctionInProgress = roomState?.phase === 'AUCTION';
+  const isSpectator = Boolean(user && roomState?.participants?.[user.id]?.role === 'SPECTATOR');
+  const claimedCount = Object.keys(roomState?.teamAssignments || {}).length;
+  const isAuctionInProgress = roomState?.phase === 'AUCTION' || roomState?.phase === 'COMPLETED';
 
   const handleStartAuction = () => {
     if (isAuctionInProgress) {
       onEnterAuction();
       return;
     }
-    if (client && isHost) {
-      client.startAuction();
+    if (!isHost) {
+      setErrorMessage('Only the room host can start the auction.');
+      setTimeout(() => setErrorMessage(null), 3000);
+      return;
     }
-    onEnterAuction();
+    if (claimedCount < 1) {
+      setErrorMessage('At least 1 franchise must be claimed before starting.');
+      setTimeout(() => setErrorMessage(null), 3000);
+      return;
+    }
+    client?.startAuction();
   };
 
   return (
@@ -167,7 +186,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             if (isUserTeam) {
               ownerDisplay = `${user?.global_name || user?.username || 'You'} (You)`;
               avatar = user?.avatar
-                ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=32`
+                ? (user.avatar.startsWith('http')
+                    ? user.avatar
+                    : `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=32`)
                 : null;
             } else if (ownerParticipant) {
               ownerDisplay = ownerParticipant.username;
@@ -226,13 +247,30 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               className={`${styles.launchBtn} ${styles.launchBtnResume}`}
               onClick={onEnterAuction}
             >
-              <span>RETURN TO LIVE AUCTION (LOT #{roomState?.currentLot?.lotNumber || 1})</span>
+              <span>
+                {isSpectator ? 'SPECTATE LIVE AUCTION' : 'RETURN TO LIVE AUCTION'} (LOT #{roomState?.currentLot?.lotNumber || 1})
+              </span>
+              <IconArrowRight size={16} />
+            </button>
+          ) : isHost ? (
+            <button
+              type="button"
+              className={styles.launchBtn}
+              onClick={handleStartAuction}
+              disabled={!isConnected || claimedCount < 1}
+              title={claimedCount < 1 ? 'Claim at least 1 franchise before starting' : 'Start live multiplayer auction'}
+            >
+              <span>{claimedCount < 1 ? 'CLAIM AT LEAST 1 TEAM TO START' : 'START AUCTION'}</span>
               <IconArrowRight size={16} />
             </button>
           ) : (
-            <button type="button" className={styles.launchBtn} onClick={handleStartAuction}>
-              <span>{isHost ? 'START AUCTION' : 'ENTER AUCTION ARENA'}</span>
-              <IconArrowRight size={16} />
+            <button
+              type="button"
+              className={styles.launchBtn}
+              disabled
+              title="Only the room host can start the auction"
+            >
+              <span>WAITING FOR HOST TO START...</span>
             </button>
           )}
         </div>

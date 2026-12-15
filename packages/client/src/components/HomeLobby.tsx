@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import styles from './HomeLobby.module.css';
 import { AuthenticatedUser } from '../discord/sdk';
+import {
+  validateDisplayNameInput,
+  validatePasswordInput,
+  validateUsernameInput,
+} from '@ipl-mock-auction/shared';
 import { PastAuctionRecord } from '../utils/pastAuctions';
 import { SettingsModal } from './SettingsModal';
 import { useAudio } from '../utils/useAudio';
@@ -11,16 +16,23 @@ import {
   IconClose,
   IconCoins,
   IconCrown,
+  IconExit,
   IconGavel,
   IconPlane,
   IconScroll,
   IconSettings,
+  IconShield,
   IconStadium,
   IconTrophy,
   IconUsers,
   IconVolumeMute,
   IconVolumeOn,
 } from './icons/BidIcons';
+
+export interface ActiveMatchPrompt {
+  roomCode: string;
+  phase: 'LOBBY' | 'AUCTION' | 'COMPLETED';
+}
 
 export interface RoomConfigDraft {
   startingPurseCr: number;
@@ -33,6 +45,11 @@ interface HomeLobbyProps {
   user: AuthenticatedUser | null;
   channelName: string;
   pastAuctions?: PastAuctionRecord[];
+  activeMatch?: ActiveMatchPrompt | null;
+  isWebMode?: boolean;
+  onResumeRoom?: (roomCode: string, phase: ActiveMatchPrompt['phase']) => void;
+  onUpgradeAccount?: (params: { username: string; password: string; displayName?: string }) => Promise<void>;
+  onLogout?: () => void;
   onCreateRoom: (config: RoomConfigDraft) => void;
   onJoinRoom: (roomCode: string) => void;
   onDirectEnterAuction: () => void;
@@ -44,15 +61,25 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
   user,
   channelName: _channelName,
   pastAuctions = [],
+  activeMatch = null,
+  isWebMode = false,
+  onResumeRoom,
+  onUpgradeAccount,
+  onLogout,
   onCreateRoom,
   onJoinRoom,
   onDirectEnterAuction,
   onSelectPastAuction,
   onViewSampleSquad,
 }) => {
-  const [activeModal, setActiveModal] = useState<'NONE' | 'CREATE' | 'JOIN' | 'HOW_TO_PLAY' | 'PAST_AUCTIONS' | 'SETTINGS'>('NONE');
+  const [activeModal, setActiveModal] = useState<'NONE' | 'CREATE' | 'JOIN' | 'HOW_TO_PLAY' | 'PAST_AUCTIONS' | 'SETTINGS' | 'UPGRADE'>('NONE');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [upgradeUsername, setUpgradeUsername] = useState('');
+  const [upgradeDisplayName, setUpgradeDisplayName] = useState('');
+  const [upgradePassword, setUpgradePassword] = useState('');
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const [upgradeLoading, setUpgradeLoading] = useState(false);
   const { volume, isMuted } = useAudio();
 
   // Room creation settings with defaults matching IPL official/spec
@@ -100,8 +127,51 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
 
   const userName = user?.global_name || user?.username || 'Guest Manager';
   const avatarUrl = user?.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`
+    ? (user.avatar.startsWith('http')
+        ? user.avatar
+        : `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`)
     : null;
+
+  const handleUpgradeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpgradeAccount || upgradeLoading) return;
+
+    const uCheck = validateUsernameInput(upgradeUsername);
+    if (!uCheck.ok) {
+      setUpgradeError(uCheck.error);
+      return;
+    }
+    const pCheck = validatePasswordInput(upgradePassword);
+    if (!pCheck.ok) {
+      setUpgradeError(pCheck.error);
+      return;
+    }
+    if (upgradeDisplayName.trim().length > 0) {
+      const dCheck = validateDisplayNameInput(upgradeDisplayName);
+      if (!dCheck.ok) {
+        setUpgradeError(dCheck.error);
+        return;
+      }
+    }
+
+    setUpgradeError(null);
+    setUpgradeLoading(true);
+    try {
+      await onUpgradeAccount({
+        username: uCheck.username,
+        password: pCheck.password,
+        displayName: upgradeDisplayName.trim() || undefined,
+      });
+      setActiveModal('NONE');
+      setUpgradeUsername('');
+      setUpgradePassword('');
+      setUpgradeDisplayName('');
+    } catch (err: any) {
+      setUpgradeError(err?.message || 'Could not upgrade account.');
+    } finally {
+      setUpgradeLoading(false);
+    }
+  };
 
   return (
     <div className={styles.lobbyScreen}>
@@ -131,6 +201,29 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
           <span className={styles.sectionSubtitle}>SELECT GAME MODE</span>
           <h1 className={styles.sectionTitle}>IPL AUCTION</h1>
         </div>
+
+        {activeMatch && onResumeRoom && (
+          <div className={styles.resumeBanner} role="region" aria-label="Active room resume">
+            <div className={styles.resumeInfo}>
+              <div className={styles.resumeTitle}>
+                ACTIVE ROOM READY · {activeMatch.roomCode}
+              </div>
+              <div className={styles.resumeSub}>
+                {activeMatch.phase === 'AUCTION'
+                  ? 'Your live auction is still in progress. Rejoin your franchise seat.'
+                  : 'Your room lobby is waiting for you to pick a team or start.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              className={styles.resumeActionBtn}
+              onClick={() => onResumeRoom(activeMatch.roomCode, activeMatch.phase)}
+            >
+              <span>RESUME ROOM</span>
+              <IconArrowRight size={15} />
+            </button>
+          </div>
+        )}
 
         <div className={styles.hubGrid}>
           <div className={styles.cardsGrid}>
@@ -280,12 +373,47 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
                 <div className={styles.profileMeta}>
                   <div className={styles.profileName} title={userName}>{userName}</div>
                   <div className={styles.profileSubtitleRow}>
-                    <span className={styles.profileRole}>TEAM OWNER</span>
+                    <span className={styles.profileRole}>
+                      {user?.accountType === 'guest'
+                        ? 'GUEST PASS'
+                        : user?.handle
+                        ? `@${user.handle}`
+                        : 'TEAM OWNER'}
+                    </span>
                     <span className={styles.profileDot}>•</span>
                     <span className={styles.profileStatus}>Ready to bid</span>
                   </div>
                 </div>
               </div>
+
+              {isWebMode && (
+                <div className={styles.profileActionsRow}>
+                  {user?.accountType === 'guest' && onUpgradeAccount && (
+                    <button
+                      type="button"
+                      className={styles.upgradeProfileBtn}
+                      onClick={() => {
+                        setUpgradeError(null);
+                        setUpgradeDisplayName(user?.global_name || '');
+                        setActiveModal('UPGRADE');
+                      }}
+                    >
+                      <IconShield size={13} />
+                      <span>SAVE AS ACCOUNT</span>
+                    </button>
+                  )}
+                  {onLogout && (
+                    <button
+                      type="button"
+                      className={styles.logoutProfileBtn}
+                      onClick={onLogout}
+                    >
+                      <IconExit size={13} />
+                      <span>LOG OUT</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Quick Nav */}
@@ -735,6 +863,101 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: UPGRADE GUEST TO FULL ACCOUNT
+          ========================================================================= */}
+      {activeModal === 'UPGRADE' && (
+        <div className={styles.modalBackdrop} onClick={() => setActiveModal('NONE')}>
+          <div className={styles.modalBox} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className={styles.modalHeader}>
+              <div className={styles.modalTitleGroup}>
+                <span className={styles.modalBadge}>ACCOUNT UPGRADE</span>
+                <h3 className={styles.modalTitle}>PROTECT YOUR PROFILE</h3>
+              </div>
+              <button type="button" className={styles.closeBtn} onClick={() => setActiveModal('NONE')} aria-label="Close">
+                <IconClose size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpgradeSubmit} className={styles.modalForm}>
+              <p className={styles.modalExplain}>
+                Lock in a permanent username and password. Your current room, franchise seat, and saved squads transfer seamlessly.
+              </p>
+
+              <div className={styles.formRow}>
+                <label className={styles.formLabel} htmlFor="upgrade-username">
+                  USERNAME
+                  <span className={styles.labelHint}>3–24 characters (letters, numbers, _)</span>
+                </label>
+                <input
+                  id="upgrade-username"
+                  type="text"
+                  maxLength={24}
+                  className={styles.upgradeInput}
+                  placeholder="e.g. royal_skipper"
+                  value={upgradeUsername}
+                  onChange={(e) => setUpgradeUsername(e.target.value)}
+                  disabled={upgradeLoading}
+                  required
+                />
+              </div>
+
+              <div className={styles.formRow}>
+                <label className={styles.formLabel} htmlFor="upgrade-display">
+                  DISPLAY NAME
+                  <span className={styles.labelHint}>Shown on the auction stage</span>
+                </label>
+                <input
+                  id="upgrade-display"
+                  type="text"
+                  maxLength={32}
+                  className={styles.upgradeInput}
+                  placeholder="Display Name"
+                  value={upgradeDisplayName}
+                  onChange={(e) => setUpgradeDisplayName(e.target.value)}
+                  disabled={upgradeLoading}
+                />
+              </div>
+
+              <div className={styles.formRow}>
+                <label className={styles.formLabel} htmlFor="upgrade-password">
+                  PASSWORD
+                  <span className={styles.labelHint}>8 characters minimum · 72 bytes max</span>
+                </label>
+                <input
+                  id="upgrade-password"
+                  type="password"
+                  maxLength={72}
+                  className={styles.upgradeInput}
+                  placeholder="Choose a strong password"
+                  value={upgradePassword}
+                  onChange={(e) => setUpgradePassword(e.target.value)}
+                  disabled={upgradeLoading}
+                  required
+                />
+              </div>
+
+              {upgradeError && <div className={styles.errorBanner} role="alert">{upgradeError}</div>}
+
+              <div className={styles.modalActions}>
+                <button
+                  type="button"
+                  className={styles.modalCancelBtn}
+                  onClick={() => setActiveModal('NONE')}
+                  disabled={upgradeLoading}
+                >
+                  CANCEL
+                </button>
+                <button type="submit" className={styles.modalConfirmBtn} disabled={upgradeLoading}>
+                  <span>{upgradeLoading ? 'UPGRADING...' : 'CREATE ACCOUNT'}</span>
+                  <IconArrowRight size={14} />
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -1,16 +1,20 @@
 import { Player } from './player';
+import { AuthUserProfile } from './auth';
 
 export type RoomPhase = 'LOBBY' | 'AUCTION' | 'COMPLETED';
+export type ParticipantRole = 'HOST' | 'OWNER' | 'PARTICIPANT' | 'SPECTATOR';
 
 export interface Participant {
   userId: string;
   username: string;
   avatarUrl?: string;
+  role: ParticipantRole;
   teamCode: string | null; // e.g. 'CSK', 'MI', or null if not yet chosen
   teamName: string | null;
   isHost: boolean;
   isReady: boolean;
   connected: boolean;
+  joinedAt: number;
 }
 
 export interface AuctionConfig {
@@ -62,12 +66,18 @@ export interface RoomState {
     highestBidderTeam: string | null;
     highestBidderName: string | null;
     timerRemaining: number;
+    lotEndsAt?: number | null; // Authoritative epoch timestamp (ms) when current lot expires
     status: 'BIDDING' | 'SOLD' | 'UNSOLD';
     skipVotes?: string[]; // userIds who voted to skip/pass this lot
   };
+  isPaused?: boolean;
+  restoredPauseNotice?: boolean;
+  pausedRemainingMs?: number | null;
+  lastTimerConfigUpdatedAt?: number | null;
   setVotingState?: SetVotingState | null;
   queuedNextSet?: string | null;
   upcomingSets?: string[];
+  remainingSetCounts?: Record<string, number>;
   soldLog: Array<{
     player: Player;
     teamCode: string | null;
@@ -78,6 +88,7 @@ export interface RoomState {
 
 // Client -> Server messages
 export type ClientMessage =
+  | { type: 'AUTH'; token: string }
   | {
       type: 'JOIN_ROOM';
       roomCode: string;
@@ -88,9 +99,13 @@ export type ClientMessage =
   | { type: 'UNCLAIM_TEAM' }
   | { type: 'TOGGLE_READY' }
   | { type: 'START_AUCTION' }
-  | { type: 'PLACE_BID'; amountLakhs: number }
+  | { type: 'PLACE_BID'; amountLakhs: number; lotNumber?: number }
   | { type: 'VOTE_SKIP' }
   | { type: 'FORCE_SKIP_LOT' }
+  | { type: 'PAUSE_AUCTION' }
+  | { type: 'RESUME_AUCTION' }
+  | { type: 'ADVANCE_LOT' }
+  | { type: 'RESET_AUCTION' }
   | { type: 'VOTE_NEXT_SET'; setCode: string }
   | { type: 'SELECT_NEXT_SET'; setCode: string }
   | { type: 'UPDATE_CONFIG'; config: Partial<AuctionConfig> }
@@ -100,11 +115,13 @@ export type ClientMessage =
 
 // Server -> Client messages
 export type ServerMessage =
+  | { type: 'AUTH_OK'; user: AuthUserProfile }
   | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState }
   | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string> }
   | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string }
   | { type: 'TEAM_UNCLAIMED'; teamCode: string }
   | { type: 'AUCTION_STARTED' }
+  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string }
   | {
       type: 'BID_UPDATE';
       lotNumber: number;
@@ -114,13 +131,14 @@ export type ServerMessage =
       highestBidderTeam: string | null;
       highestBidderName: string | null;
       timerRemaining: number;
+      lotEndsAt?: number | null;
       skipVotes?: string[];
     }
   | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null }
   | { type: 'NEXT_SET_QUEUED'; setCode: string }
-  | { type: 'BID_REJECTED'; reason: string }
+  | { type: 'BID_REJECTED'; reason: string; code?: string }
   | { type: 'LOT_SOLD'; player: Player; winnerId: string; priceLakhs: number }
   | { type: 'LOT_UNSOLD'; player: Player }
   | { type: 'AUCTION_COMPLETED'; summary: any }
   | { type: 'ROOM_DISCARDED'; reason: string }
-  | { type: 'ERROR'; message: string };
+  | { type: 'ERROR'; message: string; code?: string };
