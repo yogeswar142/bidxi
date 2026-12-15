@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Player } from '../types/player';
+import { PLAYER_TRAIT_META, Player, PlayerTrait } from '../types/player';
 import { slugify, parseCsv, determineRole, calculateRatings, determineBasePriceLakhs, transformRow } from '../../../../scripts/import-ipl-players';
 
 describe('Player Dataset Validation Tests', () => {
@@ -113,7 +113,29 @@ describe('Player Dataset Validation Tests', () => {
       expect(p1.auction.bowlingRating).toBe(p2.auction.bowlingRating);
       expect(p1.auction.fieldingRating).toBe(p2.auction.fieldingRating);
       expect(p1.auction.basePriceLakhs).toBe(p2.auction.basePriceLakhs);
+      expect(p1.traits).toEqual(p2.traits);
     });
+  });
+
+  test('pure 7-trait system assigns 0-3 valid unique traits based on player skill', () => {
+    const validTraits = new Set<PlayerTrait>(Object.keys(PLAYER_TRAIT_META) as PlayerTrait[]);
+    let playersWithTraits = 0;
+    let playersWithoutTraits = 0;
+
+    for (const p of players) {
+      const list = p.traits ?? [];
+      expect(list.length).toBeLessThanOrEqual(3);
+      expect(new Set(list).size).toBe(list.length);
+      for (const t of list) {
+        expect(validTraits.has(t)).toBe(true);
+      }
+      if (list.length > 0) playersWithTraits++;
+      else playersWithoutTraits++;
+    }
+
+    // Both skilled trait-bearers AND zero-trait depth/emerging players exist naturally
+    expect(playersWithTraits).toBeGreaterThan(60);
+    expect(playersWithoutTraits).toBeGreaterThan(40);
   });
 
   test('pure bowler tailender batting edge-case is handled gracefully', () => {

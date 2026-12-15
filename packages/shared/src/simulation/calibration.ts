@@ -145,6 +145,7 @@ export function buildBalancedSyntheticXI(teamCode: string, skillLevel: number): 
       overallRating: clampSkill(skillLevel),
       battingRating: clampSkill(bat),
       bowlingRating: clampSkill(bowl),
+      traits: [],
       attrs: {
         batControl: clampSkill(bat),
         batPower: clampSkill(bat),

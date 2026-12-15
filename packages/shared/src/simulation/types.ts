@@ -1,4 +1,4 @@
-import { PlayerRole, SubRole } from '../types/player';
+import { PlayerRole, PlayerTrait, SubRole } from '../types/player';
 
 export type BattingTactic = 'Drive' | 'Loft' | 'Slog' | 'Defend';
 export type BowlingPlacement = 'Attacking' | 'Balanced' | 'Defending';
@@ -63,6 +63,7 @@ export interface SimPlayer {
   overallRating: number;
   battingRating: number;
   bowlingRating: number;
+  traits: PlayerTrait[];
   attrs: SimPlayerAttributes;
 }
 
@@ -146,6 +147,7 @@ export interface BallEvent {
   eventKind: CommentaryEventKind;
   templateId: string;
   extraTemplateIds: string[];
+  triggeredTraits?: PlayerTrait[];
   vars: CommentaryTemplateVars;
   /** Reconstructed dynamically by commentary engine if omitted in storage */
   commentary?: string;

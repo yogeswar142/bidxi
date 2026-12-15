@@ -165,6 +165,7 @@ export function toSimPlayer(player: Player): SimPlayer {
     overallRating: player.auction.overallRating,
     battingRating: player.auction.battingRating,
     bowlingRating: player.auction.bowlingRating,
+    traits: (player.traits ?? []).slice(0, 3),
     attrs: deriveSimAttributes(player),
   };
 }

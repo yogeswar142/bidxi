@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { PlayerTrait } from '../packages/shared/src/types/player';
 
 export interface RawPlayerRow {
   Player: string;
@@ -336,6 +337,154 @@ export function determineBasePriceLakhs(overallRating: number, soldPriceStr: str
   return 20;                           // 20 Lakhs
 }
 
+const CURATED_PLAYER_TRAITS: Record<string, PlayerTrait[]> = {
+  // Icons & Marquee Superstars (up to 3 traits)
+  'virat kohli': ['CHASE_MASTER', 'ANCHOR', 'CLUTCH_PERFORMER'],
+  'rohit sharma': ['POWERPLAY_EXPERT', 'CLUTCH_PERFORMER'],
+  'suryakumar yadav': ['MIDDLE_OVERS_SPECIALIST', 'DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER'],
+  'jasprit bumrah': ['DEATH_OVERS_EXPERT', 'POWERPLAY_EXPERT', 'CLUTCH_PERFORMER'],
+  'ms dhoni': ['DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER', 'CHASE_MASTER'],
+  'k l rahul': ['ANCHOR', 'POWERPLAY_EXPERT', 'CHASE_MASTER'],
+  'jos buttler': ['POWERPLAY_EXPERT', 'CHASE_MASTER', 'CLUTCH_PERFORMER'],
+  'david warner': ['POWERPLAY_EXPERT', 'ANCHOR', 'CLUTCH_PERFORMER'],
+  'shubman gill': ['ANCHOR', 'POWERPLAY_EXPERT', 'CHASE_MASTER'],
+  'yashasvi jaiswal': ['POWERPLAY_EXPERT', 'CHASE_MASTER'],
+  'ruturaj gaikwad': ['ANCHOR', 'POWERPLAY_EXPERT'],
+  'sai sudharsan': ['ANCHOR', 'MIDDLE_OVERS_SPECIALIST'],
+  'sanju samson': ['MIDDLE_OVERS_SPECIALIST', 'POWERPLAY_EXPERT'],
+  'rishabh pant': ['MIDDLE_OVERS_SPECIALIST', 'CLUTCH_PERFORMER'],
+  'nicholas pooran': ['MIDDLE_OVERS_SPECIALIST', 'DEATH_OVERS_EXPERT', 'CHASE_MASTER'],
+  'quinton de kock': ['POWERPLAY_EXPERT', 'ANCHOR'],
+  'faf du plessis': ['POWERPLAY_EXPERT', 'ANCHOR'],
+  'shikhar dhawan': ['POWERPLAY_EXPERT', 'ANCHOR'],
+  'shreyas iyer': ['MIDDLE_OVERS_SPECIALIST', 'ANCHOR'],
+  'david miller': ['DEATH_OVERS_EXPERT', 'CHASE_MASTER', 'CLUTCH_PERFORMER'],
+  'tilak varma': ['MIDDLE_OVERS_SPECIALIST', 'CHASE_MASTER'],
+  'rajat patidar': ['MIDDLE_OVERS_SPECIALIST'],
+  'rinku singh': ['DEATH_OVERS_EXPERT', 'CHASE_MASTER', 'CLUTCH_PERFORMER'],
+  'abhishek sharma': ['POWERPLAY_EXPERT'],
+  'devon conway': ['ANCHOR', 'POWERPLAY_EXPERT'],
+  'ambati rayudu': ['MIDDLE_OVERS_SPECIALIST', 'CLUTCH_PERFORMER'],
+  'dinesh karthik': ['DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER'],
+  'ishan kishan': ['POWERPLAY_EXPERT'],
+  'kane williamson': ['ANCHOR', 'CHASE_MASTER'],
+  'aiden markram': ['ANCHOR', 'MIDDLE_OVERS_SPECIALIST'],
+  'tristan stubbs': ['DEATH_OVERS_EXPERT', 'MIDDLE_OVERS_SPECIALIST'],
+  'shimron hetmyer': ['DEATH_OVERS_EXPERT'],
+  'tim david': ['DEATH_OVERS_EXPERT'],
+  'shashank singh': ['DEATH_OVERS_EXPERT', 'CHASE_MASTER'],
+  'rahul tewatia': ['DEATH_OVERS_EXPERT', 'CHASE_MASTER'],
+  // All-rounders
+  'hardik pandya': ['DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER', 'CHASE_MASTER'],
+  'ravindra jadeja': ['ANCHOR', 'DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER'],
+  'andre russell': ['DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER', 'PARTNERSHIP_BREAKER'],
+  'sunil narine': ['MIDDLE_OVERS_SPECIALIST', 'POWERPLAY_EXPERT', 'CLUTCH_PERFORMER'],
+  'rashid khan': ['MIDDLE_OVERS_SPECIALIST', 'PARTNERSHIP_BREAKER', 'CLUTCH_PERFORMER'],
+  'axar patel': ['MIDDLE_OVERS_SPECIALIST', 'ANCHOR'],
+  'glenn maxwell': ['MIDDLE_OVERS_SPECIALIST', 'PARTNERSHIP_BREAKER'],
+  'moeen ali': ['MIDDLE_OVERS_SPECIALIST', 'POWERPLAY_EXPERT'],
+  'liam livingstone': ['DEATH_OVERS_EXPERT', 'MIDDLE_OVERS_SPECIALIST'],
+  'marcus stoinis': ['DEATH_OVERS_EXPERT', 'CHASE_MASTER'],
+  'dwayne bravo': ['DEATH_OVERS_EXPERT', 'PARTNERSHIP_BREAKER', 'CLUTCH_PERFORMER'],
+  'wanindu hasaranga': ['MIDDLE_OVERS_SPECIALIST', 'PARTNERSHIP_BREAKER'],
+  'mitchell marsh': ['POWERPLAY_EXPERT'],
+  'mitchell santner': ['ANCHOR', 'MIDDLE_OVERS_SPECIALIST'],
+  'shivam dube': ['MIDDLE_OVERS_SPECIALIST'],
+  'ravichandran ashwin': ['ANCHOR', 'MIDDLE_OVERS_SPECIALIST'],
+  'harshal patel': ['DEATH_OVERS_EXPERT', 'PARTNERSHIP_BREAKER'],
+  'pat cummins': ['POWERPLAY_EXPERT', 'CLUTCH_PERFORMER'],
+  // Specialist Bowlers
+  'yuzvendra chahal': ['MIDDLE_OVERS_SPECIALIST', 'PARTNERSHIP_BREAKER', 'CLUTCH_PERFORMER'],
+  'kuldeep yadav': ['MIDDLE_OVERS_SPECIALIST', 'PARTNERSHIP_BREAKER'],
+  'varun chakaravarthy': ['MIDDLE_OVERS_SPECIALIST', 'ANCHOR', 'PARTNERSHIP_BREAKER'],
+  'bhuvneshwar kumar': ['POWERPLAY_EXPERT', 'DEATH_OVERS_EXPERT', 'ANCHOR'],
+  'trent boult': ['POWERPLAY_EXPERT', 'PARTNERSHIP_BREAKER'],
+  'kagiso rabada': ['PARTNERSHIP_BREAKER', 'DEATH_OVERS_EXPERT', 'POWERPLAY_EXPERT'],
+  'josh hazlewood': ['ANCHOR', 'POWERPLAY_EXPERT', 'DEATH_OVERS_EXPERT'],
+  'anrich nortje': ['PARTNERSHIP_BREAKER', 'DEATH_OVERS_EXPERT'],
+  'arshdeep singh': ['POWERPLAY_EXPERT', 'DEATH_OVERS_EXPERT', 'CLUTCH_PERFORMER'],
+  'mohammad shami': ['POWERPLAY_EXPERT', 'PARTNERSHIP_BREAKER'],
+  'matheesha pathirana': ['DEATH_OVERS_EXPERT', 'PARTNERSHIP_BREAKER'],
+  'mustafizur rahman': ['DEATH_OVERS_EXPERT', 'ANCHOR'],
+  'ravi bishnoi': ['MIDDLE_OVERS_SPECIALIST', 'PARTNERSHIP_BREAKER'],
+  'maheesh theekshana': ['POWERPLAY_EXPERT', 'ANCHOR'],
+  't natarajan': ['DEATH_OVERS_EXPERT'],
+  'sandeep sharma': ['POWERPLAY_EXPERT', 'ANCHOR'],
+  'mohammed siraj': ['POWERPLAY_EXPERT'],
+  'harshit rana': ['PARTNERSHIP_BREAKER'],
+};
+
+export function assignPlayerTraits(
+  row: RawPlayerRow,
+  role: 'BATTER' | 'BOWLER' | 'ALL_ROUNDER' | 'WICKET_KEEPER',
+  subRole: 'BAT' | 'WK' | 'AR' | 'FAST' | 'SPIN',
+  ratings: { overallRating: number; battingRating: number; bowlingRating: number }
+): PlayerTrait[] {
+  const key = row.Player.trim().toLowerCase();
+  const curated = CURATED_PLAYER_TRAITS[key];
+  if (curated) {
+    return curated.slice(0, 3);
+  }
+
+  // Average/unproven players do not get traits unless genuinely skillful (>= 76 OVR)
+  if (ratings.overallRating < 76) {
+    return [];
+  }
+
+  const maxTraits = ratings.overallRating >= 91 ? 3 : ratings.overallRating >= 82 ? 2 : 1;
+  const result: PlayerTrait[] = [];
+  const add = (t: PlayerTrait) => {
+    if (!result.includes(t) && result.length < maxTraits) {
+      result.push(t);
+    }
+  };
+
+  const bf = parseNum(row.BF) + parseNum(row.TBF) * 0.85;
+  const runs = parseNum(row.Runs) + parseNum(row.TRuns) * 0.85;
+  const outs = Math.max(1, parseNum(row.Inns) - parseNum(row.NO) + (parseNum(row.TInns) - parseNum(row.TNO)) * 0.85);
+  const effAvg = runs / outs;
+  const effSr = bf > 0 ? (runs * 100) / bf : 0;
+
+  const bBalls = parseNum(row.B_Balls) + parseNum(row.B_TBalls) * 0.85;
+  const bRuns = parseNum(row.B_Runs) + parseNum(row.B_TRuns) * 0.85;
+  const bWkts = parseNum(row.B_Wkts) + parseNum(row.B_TWkts) * 0.85;
+  const effEcon = bBalls > 0 ? (bRuns * 6) / bBalls : 9.9;
+  const effBSr = bWkts > 0 ? bBalls / bWkts : 99;
+
+  // Deterministic skill-earned batting traits (requires solid T20 sample)
+  if (ratings.battingRating >= 68 && bf >= 220) {
+    if (effSr >= 145) {
+      add('DEATH_OVERS_EXPERT');
+    } else if (effSr >= 134 && effAvg >= 28) {
+      add('POWERPLAY_EXPERT');
+    }
+    if (effAvg >= 28) {
+      add('ANCHOR');
+    }
+    if (runs >= 1200 && effAvg >= 27) {
+      add('CHASE_MASTER');
+    }
+  }
+
+  // Deterministic skill-earned bowling traits (requires solid T20 bowling sample)
+  if (ratings.bowlingRating >= 68 && bBalls >= 210) {
+    if (subRole === 'SPIN' && effEcon <= 8.0) {
+      add('MIDDLE_OVERS_SPECIALIST');
+    }
+    if (effBSr <= 18.8 && bWkts >= 25) {
+      add('PARTNERSHIP_BREAKER');
+    }
+    if (effEcon <= 7.8 && bBalls >= 360) {
+      add('ANCHOR');
+    }
+    if (subRole === 'FAST' && effEcon <= 8.5 && bBalls >= 300) {
+      add('POWERPLAY_EXPERT');
+    }
+  }
+
+  return result.slice(0, maxTraits);
+}
+
 // Documented set of recognized cricket nation codes in the dataset
 const RECOGNIZED_COUNTRIES = new Set(['IND', 'WI', 'AUS', 'SA', 'NZ', 'ENG', 'SL', 'AFG', 'BAN', 'IRE', 'ZIM', 'NAM', 'SCO', 'NED', 'USA']);
 
@@ -368,6 +517,7 @@ export function transformRow(row: RawPlayerRow, index: number) {
 
   const ratings = calculateRatings(row, role);
   const basePriceLakhs = determineBasePriceLakhs(ratings.overallRating, row.SOLD_PRICE);
+  const traits = assignPlayerTraits(row, role, subRole, ratings);
 
   return {
     id: slugify(name, country),
@@ -456,6 +606,7 @@ export function transformRow(row: RawPlayerRow, index: number) {
       cappedStatus,
       subRole,
     },
+    ...(traits.length > 0 ? { traits } : {}),
     historicalSoldPrice: row.SOLD_PRICE.trim() || undefined,
     dataSource: {
       dataset: 'datas/ipl-players-dataset.csv',

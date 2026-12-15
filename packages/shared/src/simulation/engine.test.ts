@@ -401,4 +401,66 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
     ]);
     expect(topBatChoices.size).toBeGreaterThanOrEqual(3);
   });
+
+  test('7 tactical player traits trigger strictly in their matching match contexts', () => {
+    const batTeam = buildBalancedSyntheticXI('TRA', 80);
+    const bowlTeam = buildBalancedSyntheticXI('TRB', 80);
+
+    // Striker has POWERPLAY_EXPERT + CHASE_MASTER + ANCHOR; Bowler has DEATH_OVERS_EXPERT + PARTNERSHIP_BREAKER + CLUTCH_PERFORMER
+    batTeam.xi[0].traits = ['POWERPLAY_EXPERT', 'CHASE_MASTER', 'ANCHOR'];
+    bowlTeam.xi[7].traits = ['DEATH_OVERS_EXPERT', 'PARTNERSHIP_BREAKER', 'CLUTCH_PERFORMER'];
+
+    // 1. Innings 1 Powerplay Over 1: POWERPLAY_EXPERT + ANCHOR trigger, CHASE_MASTER / DEATH / CLUTCH / BREAKER stay dormant
+    const st1 = createMatchSimulation({
+      matchId: 'trait-ctx-1',
+      seed: 'trait-seed-1',
+      teamA: batTeam,
+      teamB: bowlTeam,
+      battingFirstCode: 'TRA',
+      isPlayoff: false,
+    });
+    const over1 = simulateOverSegment(st1, {
+      tactic: 'Drive',
+      bowlerId: bowlTeam.xi[7].id,
+      placement: 'Balanced',
+    });
+    const activeBall1 = over1.balls[0];
+    expect(activeBall1.triggeredTraits).toContain('POWERPLAY_EXPERT');
+    expect(activeBall1.triggeredTraits).toContain('ANCHOR');
+    expect(activeBall1.triggeredTraits).not.toContain('CHASE_MASTER');
+    expect(activeBall1.triggeredTraits).not.toContain('DEATH_OVERS_EXPERT');
+    expect(activeBall1.triggeredTraits).not.toContain('CLUTCH_PERFORMER');
+
+    // 2. Death Over 19 in Playoff 2nd Innings Chase with 40 partnership -> DEATH_OVERS_EXPERT + CHASE_MASTER + CLUTCH + PARTNERSHIP_BREAKER fire
+    const st2 = createMatchSimulation({
+      matchId: 'trait-ctx-2',
+      seed: 'trait-seed-2',
+      teamA: batTeam,
+      teamB: bowlTeam,
+      battingFirstCode: 'TRB',
+      isPlayoff: true,
+    });
+    const { createInningsState } = require('./engine');
+    st2.innings2 = createInningsState({
+      inningsNumber: 2,
+      isSuperOver: false,
+      battingTeam: batTeam,
+      bowlingTeam: bowlTeam,
+      target: 185,
+    });
+    st2.phase = 'SECOND_INNINGS';
+    st2.innings2!.legalBalls = 108; // Over 19 (Death)
+    st2.innings2!.partnershipRuns = 42;
+    const over19 = simulateOverSegment(st2, {
+      tactic: 'Drive',
+      bowlerId: bowlTeam.xi[7].id,
+      placement: 'Balanced',
+    });
+    const deathBall = over19.balls[0];
+    expect(deathBall.triggeredTraits).toContain('CHASE_MASTER');
+    expect(deathBall.triggeredTraits).toContain('DEATH_OVERS_EXPERT');
+    expect(deathBall.triggeredTraits).toContain('CLUTCH_PERFORMER');
+    expect(deathBall.triggeredTraits).toContain('PARTNERSHIP_BREAKER');
+    expect(deathBall.triggeredTraits).not.toContain('POWERPLAY_EXPERT');
+  });
 });

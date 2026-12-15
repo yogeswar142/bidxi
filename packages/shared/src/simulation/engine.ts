@@ -1,3 +1,4 @@
+import { PlayerRole, PlayerTrait, SubRole } from '../types/player';
 import { pickCommentaryTemplate, buildOverSummaryLine, renderCommentaryFromIds } from './commentary';
 import { SeededRng } from './rng';
 import {
@@ -624,8 +625,26 @@ function simulateSingleDelivery(
   const isBackToBackOver = innings.lastOverBowlerId === bowler.id;
   const fieldingFactor = clamp((bowlingTeam.xi.reduce((s, p) => s + p.attrs.fielding, 0) / bowlingTeam.xi.length - 70) / 100, -0.15, 0.15);
 
+  const triggeredTraits: PlayerTrait[] = [];
+  const markTrait = (t: PlayerTrait) => {
+    if (!triggeredTraits.includes(t)) triggeredTraits.push(t);
+  };
+  const batTraits = batter.traits ?? [];
+  const bowlTraits = bowler.traits ?? [];
+  const canBatTrait = batter.role !== 'BOWLER' || batter.battingRating >= 58;
+  const canBowlTrait = bowler.attrs.canBowl && bowler.bowlingRating >= 58;
+  const isClutchMoment = Boolean(
+    state.isPlayoff || innings.wickets >= 4 || innings.isSuperOver || overNumber >= 19
+  );
+  const batHasChaseMaster = canBatTrait && batTraits.includes('CHASE_MASTER') && innings.inningsNumber === 2;
+  const batHasAnchor = canBatTrait && batTraits.includes('ANCHOR');
+  const bowlHasAnchor = canBowlTrait && bowlTraits.includes('ANCHOR');
+  const bowlHasDeath = canBowlTrait && bowlTraits.includes('DEATH_OVERS_EXPERT') && (phase === 'DEATH' || innings.isSuperOver);
+
   // 1. Symmetric Bat vs Bowl Skill Matchup
-  const matchupBatAttr = bowler.attrs.bowlingKind === 'SPIN' ? batter.attrs.vsSpin : batter.attrs.vsPace;
+  const matchupBatAttr = bowler.attrs.bowlingKind === 'SPIN'
+    ? batter.attrs.vsSpin + (canBatTrait && batTraits.includes('MIDDLE_OVERS_SPECIALIST') && phase === 'MIDDLE' ? 3 : 0)
+    : batter.attrs.vsPace;
   const batControlBlend = batter.attrs.batControl * 0.45 + matchupBatAttr * 0.35 + batter.attrs.batPower * 0.20;
   const batPowerBlend = batter.attrs.batPower * 0.55 + matchupBatAttr * 0.30 + batter.attrs.batControl * 0.15;
 
@@ -670,6 +689,14 @@ function simulateSingleDelivery(
   if (phase === 'DEATH') {
     wideProb += 0.006;
     noBallProb += 0.002;
+  }
+  if (bowlHasAnchor) {
+    wideProb *= 0.84;
+    noBallProb *= 0.84;
+  }
+  if (bowlHasDeath) {
+    wideProb *= 0.86;
+    noBallProb *= 0.86;
   }
   wideProb = clamp(wideProb, 0.012, 0.055);
   noBallProb = clamp(noBallProb, 0.002, 0.02);
@@ -791,21 +818,22 @@ function simulateSingleDelivery(
   if (batterBallsFaced < 10) {
     const settleFactor = (10 - batterBallsFaced) / 10; // 1.0 down to 0.1
     const settleShield = (batter.attrs.temperament - 65) * 0.004;
-    wWicket *= 1 + clamp(0.22 * settleFactor - settleShield, 0.02, 0.25);
-    wFour *= 1 - 0.08 * settleFactor;
-    wSix *= 1 - 0.14 * settleFactor;
+    const anchorScale = batHasAnchor ? 0.5 : 1.0;
+    wWicket *= 1 + clamp((0.22 * settleFactor - settleShield) * anchorScale, 0.01, 0.25);
+    wFour *= 1 - 0.08 * settleFactor * anchorScale;
+    wSix *= 1 - 0.14 * settleFactor * anchorScale;
   } else if (batterBallsFaced >= 20) {
     wWicket *= 0.91;
     wFour *= 1.06;
     wSix *= 1.08;
   }
 
-  // Chase Pressure in 2nd innings (RRR influence, modest and realistic)
+  // Chase Pressure in 2nd innings (RRR influence; Chase Master stays composed)
   if (innings.inningsNumber === 2 && innings.target !== null) {
     const ballsRem = Math.max(1, innings.maxOvers * 6 - innings.legalBalls);
     const runsReq = Math.max(0, innings.target - innings.runs);
     const rrr = (runsReq * 6) / ballsRem;
-    if (rrr > 10.5) {
+    if (rrr > 10.5 && !batHasChaseMaster) {
       const pressure = clamp((rrr - 10.5) * 0.04, 0, 0.18);
       const poiseReduction = clamp((batter.attrs.temperament - 65) * 0.0025, -0.04, 0.07);
       wWicket *= 1 + (tactic === 'Defend' ? pressure * 0.25 : pressure) - poiseReduction;
@@ -815,6 +843,81 @@ function simulateSingleDelivery(
       wWicket *= 0.90;
       wOne *= 1.06;
     }
+  }
+
+  // Apply 7 Pure Tactical Traits (bounded relative multipliers)
+  if (canBatTrait && batTraits.includes('POWERPLAY_EXPERT') && (phase === 'POWERPLAY' || innings.isSuperOver)) {
+    wFour *= 1.08;
+    wSix *= 1.06;
+    wDot *= 0.94;
+    wWicket *= 0.92;
+    markTrait('POWERPLAY_EXPERT');
+  }
+  if (canBowlTrait && bowlTraits.includes('POWERPLAY_EXPERT') && (phase === 'POWERPLAY' || innings.isSuperOver)) {
+    wWicket *= 1.11;
+    wDot *= 1.06;
+    wFour *= 0.94;
+    markTrait('POWERPLAY_EXPERT');
+  }
+  if (canBatTrait && batTraits.includes('MIDDLE_OVERS_SPECIALIST') && phase === 'MIDDLE') {
+    wOne *= 1.08;
+    wTwo *= 1.10;
+    wDot *= 0.92;
+    wFour *= 1.05;
+    markTrait('MIDDLE_OVERS_SPECIALIST');
+  }
+  if (canBowlTrait && bowlTraits.includes('MIDDLE_OVERS_SPECIALIST') && phase === 'MIDDLE') {
+    wDot *= 1.08;
+    wWicket *= 1.09;
+    wFour *= 0.94;
+    wSix *= 0.94;
+    markTrait('MIDDLE_OVERS_SPECIALIST');
+  }
+  if (canBatTrait && batTraits.includes('DEATH_OVERS_EXPERT') && (phase === 'DEATH' || innings.isSuperOver)) {
+    wSix *= 1.12;
+    wFour *= 1.07;
+    wDot *= 0.92;
+    markTrait('DEATH_OVERS_EXPERT');
+  }
+  if (bowlHasDeath) {
+    wFour *= 0.90;
+    wSix *= 0.89;
+    wDot *= 1.07;
+    wWicket *= 1.10;
+    markTrait('DEATH_OVERS_EXPERT');
+  }
+  if (batHasChaseMaster) {
+    wWicket *= 0.91;
+    wOne *= 1.06;
+    wFour *= 1.06;
+    wSix *= 1.05;
+    markTrait('CHASE_MASTER');
+  }
+  if (batHasAnchor) {
+    wWicket *= 0.93;
+    markTrait('ANCHOR');
+  }
+  if (bowlHasAnchor) {
+    wDot *= 1.06;
+    wFour *= 0.94;
+    wSix *= 0.94;
+    markTrait('ANCHOR');
+  }
+  if (canBatTrait && batTraits.includes('CLUTCH_PERFORMER') && isClutchMoment) {
+    wWicket *= 0.91;
+    wFour *= 1.06;
+    wSix *= 1.06;
+    markTrait('CLUTCH_PERFORMER');
+  }
+  if (canBowlTrait && bowlTraits.includes('CLUTCH_PERFORMER') && isClutchMoment) {
+    wWicket *= 1.10;
+    wDot *= 1.06;
+    wFour *= 0.94;
+    markTrait('CLUTCH_PERFORMER');
+  }
+  if (canBowlTrait && bowlTraits.includes('PARTNERSHIP_BREAKER') && (innings.partnershipRuns >= 35 || batterBallsFaced >= 20)) {
+    wWicket *= 1.14;
+    markTrait('PARTNERSHIP_BREAKER');
   }
 
   // Symmetric Skill Modifiers!
@@ -931,6 +1034,7 @@ function simulateSingleDelivery(
       eventKind: nbRunOut ? 'WICKET_RUN_OUT' : 'NO_BALL',
       templateId: picked.templateId,
       extraTemplateIds: [],
+      ...(triggeredTraits.length ? { triggeredTraits } : {}),
       vars,
       commentary: picked.text,
     };
@@ -986,6 +1090,7 @@ function simulateSingleDelivery(
         eventKind: 'FREE_HIT_SAVE',
         templateId: picked.templateId,
         extraTemplateIds: [],
+        ...(triggeredTraits.length ? { triggeredTraits } : {}),
         vars,
         commentary: picked.text,
       };
@@ -1058,6 +1163,7 @@ function simulateSingleDelivery(
       eventKind: kind,
       templateId: picked.templateId,
       extraTemplateIds: extraIds,
+      ...(triggeredTraits.length ? { triggeredTraits } : {}),
       vars,
       commentary,
     };
@@ -1176,6 +1282,7 @@ function simulateSingleDelivery(
     eventKind,
     templateId: picked.templateId,
     extraTemplateIds: extraIds,
+    ...(triggeredTraits.length ? { triggeredTraits } : {}),
     vars,
     commentary,
   };
