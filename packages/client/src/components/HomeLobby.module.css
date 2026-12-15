@@ -585,7 +585,9 @@
   font-weight: 800;
   color: #ffffff;
   line-height: 1.15;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .profileSubtitleRow {
@@ -1289,9 +1291,10 @@
     border-top: 2px solid var(--gold-bright);
     border-radius: var(--radius-sm);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px 10px;
     flex-shrink: 0;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
   }
@@ -1316,12 +1319,13 @@
   }
 
   .profileBody {
+    order: 1;
     display: flex;
     align-items: center;
     gap: 10px;
     margin-bottom: 0;
-    min-width: 0;
-    flex: 1;
+    min-width: 170px;
+    flex: 1 1 0%;
   }
 
   .avatarWrap {
@@ -1330,10 +1334,24 @@
   }
 
   .profileName {
-    font-size: 15px;
-    line-height: 1.15;
-    white-space: normal;
-    overflow: visible;
+    font-size: 16px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .profileActionsRow {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-top: 2px;
+    padding-top: 8px;
+  }
+
+  .upgradeProfileBtn,
+  .logoutProfileBtn {
+    min-height: 44px;
   }
 
   .profileSubtitleRow {
