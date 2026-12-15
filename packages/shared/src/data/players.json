@@ -580,7 +580,6 @@
     },
     "traits": [
       "ANCHOR",
-      "DEATH_OVERS_EXPERT",
       "CLUTCH_PERFORMER"
     ],
     "historicalSoldPrice": "16cr",
@@ -1660,7 +1659,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "DEATH_OVERS_EXPERT"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "7.50cr",
     "dataSource": {
@@ -2684,7 +2683,7 @@
       "subRole": "FAST"
     },
     "traits": [
-      "PARTNERSHIP_BREAKER"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "5.25cr",
     "dataSource": {
@@ -3085,6 +3084,9 @@
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
+    "traits": [
+      "POWERPLAY_EXPERT"
+    ],
     "historicalSoldPrice": "1.90cr",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -3146,8 +3148,7 @@
       "subRole": "AR"
     },
     "traits": [
-      "DEATH_OVERS_EXPERT",
-      "CHASE_MASTER"
+      "DEATH_OVERS_EXPERT"
     ],
     "historicalSoldPrice": "9cr",
     "dataSource": {
@@ -3630,8 +3631,7 @@
       "subRole": "FAST"
     },
     "traits": [
-      "PARTNERSHIP_BREAKER",
-      "POWERPLAY_EXPERT"
+      "PARTNERSHIP_BREAKER"
     ],
     "historicalSoldPrice": "10cr",
     "dataSource": {
@@ -3721,8 +3721,7 @@
       "subRole": "FAST"
     },
     "traits": [
-      "PARTNERSHIP_BREAKER",
-      "POWERPLAY_EXPERT"
+      "PARTNERSHIP_BREAKER"
     ],
     "historicalSoldPrice": "2.40cr",
     "dataSource": {
@@ -3872,8 +3871,7 @@
       "subRole": "FAST"
     },
     "traits": [
-      "POWERPLAY_EXPERT",
-      "PARTNERSHIP_BREAKER"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "6.25cr",
     "dataSource": {
@@ -4270,7 +4268,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "CHASE_MASTER"
+      "MIDDLE_OVERS_SPECIALIST"
     ],
     "historicalSoldPrice": "8cr",
     "dataSource": {
@@ -4528,7 +4526,6 @@
     },
     "traits": [
       "DEATH_OVERS_EXPERT",
-      "CHASE_MASTER",
       "CLUTCH_PERFORMER"
     ],
     "historicalSoldPrice": "55l",
@@ -4682,8 +4679,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "ANCHOR",
-      "CHASE_MASTER"
+      "ANCHOR"
     ],
     "historicalSoldPrice": "1cr",
     "dataSource": {
@@ -4955,9 +4951,6 @@
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
-    "traits": [
-      "POWERPLAY_EXPERT"
-    ],
     "historicalSoldPrice": "2cr",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -6025,6 +6018,10 @@
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
+    "traits": [
+      "ANCHOR",
+      "MIDDLE_OVERS_SPECIALIST"
+    ],
     "historicalSoldPrice": "8.25cr",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -6252,8 +6249,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "ANCHOR",
-      "CHASE_MASTER"
+      "ANCHOR"
     ],
     "historicalSoldPrice": "4.60cr",
     "dataSource": {
@@ -6331,8 +6327,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "DEATH_OVERS_EXPERT",
-      "ANCHOR"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "2cr",
     "dataSource": {
@@ -6511,6 +6506,9 @@
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
+    "traits": [
+      "POWERPLAY_EXPERT"
+    ],
     "historicalSoldPrice": "2cr",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -6571,6 +6569,9 @@
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
+    "traits": [
+      "POWERPLAY_EXPERT"
+    ],
     "historicalSoldPrice": "20l",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -7020,6 +7021,7 @@
       "subRole": "FAST"
     },
     "traits": [
+      "DEATH_OVERS_EXPERT",
       "PARTNERSHIP_BREAKER"
     ],
     "historicalSoldPrice": "1cr",
@@ -8901,8 +8903,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "POWERPLAY_EXPERT",
-      "ANCHOR"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "6.75cr",
     "dataSource": {
@@ -9683,8 +9684,7 @@
     },
     "traits": [
       "POWERPLAY_EXPERT",
-      "DEATH_OVERS_EXPERT",
-      "CLUTCH_PERFORMER"
+      "DEATH_OVERS_EXPERT"
     ],
     "historicalSoldPrice": "4cr",
     "dataSource": {
@@ -9747,7 +9747,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "DEATH_OVERS_EXPERT"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "60l",
     "dataSource": {
@@ -10016,6 +10016,9 @@
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
+    "traits": [
+      "DEATH_OVERS_EXPERT"
+    ],
     "historicalSoldPrice": "75l",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -10827,8 +10830,7 @@
       "subRole": "AR"
     },
     "traits": [
-      "DEATH_OVERS_EXPERT",
-      "PARTNERSHIP_BREAKER"
+      "DEATH_OVERS_EXPERT"
     ],
     "historicalSoldPrice": "10.75cr",
     "dataSource": {
@@ -11008,9 +11010,6 @@
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
-    "traits": [
-      "POWERPLAY_EXPERT"
-    ],
     "historicalSoldPrice": "7cr",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
@@ -12310,7 +12309,7 @@
       "subRole": "FAST"
     },
     "traits": [
-      "PARTNERSHIP_BREAKER"
+      "DEATH_OVERS_EXPERT"
     ],
     "historicalSoldPrice": "75l",
     "dataSource": {
@@ -12639,8 +12638,7 @@
       "subRole": "FAST"
     },
     "traits": [
-      "PARTNERSHIP_BREAKER",
-      "POWERPLAY_EXPERT"
+      "PARTNERSHIP_BREAKER"
     ],
     "historicalSoldPrice": "2cr",
     "dataSource": {
@@ -12868,7 +12866,7 @@
       "subRole": "BAT"
     },
     "traits": [
-      "CHASE_MASTER"
+      "POWERPLAY_EXPERT"
     ],
     "historicalSoldPrice": "8.5cr",
     "dataSource": {
@@ -13207,6 +13205,9 @@
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
+    "traits": [
+      "ANCHOR"
+    ],
     "historicalSoldPrice": "8.75cr",
     "dataSource": {
       "dataset": "datas/ipl-players-dataset.csv",
