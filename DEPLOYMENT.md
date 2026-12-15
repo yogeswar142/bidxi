@@ -17,7 +17,7 @@ You can deploy directly using the included [`render.yaml`](./render.yaml) Bluepr
 - **Plan:** `Free`
 - **Build Command:**
   ```bash
-  corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ipl-mock-auction/shared build && pnpm --filter @ipl-mock-auction/server build:node
+  pnpm install --frozen-lockfile && pnpm --filter @ipl-mock-auction/shared build && pnpm --filter @ipl-mock-auction/server build:node
   ```
 - **Start Command:**
   ```bash

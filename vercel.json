@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "installCommand": "corepack enable && pnpm install --frozen-lockfile",
+  "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm --filter @ipl-mock-auction/shared build && pnpm --filter @ipl-mock-auction/client build",
   "outputDirectory": "packages/client/dist",
   "rewrites": [
