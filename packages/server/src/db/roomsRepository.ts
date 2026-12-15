@@ -8,6 +8,7 @@ import {
   RoomPhase,
   RoomState,
   SetVotingState,
+  TeamRatingResult,
   TeamRoster,
 } from '@ipl-mock-auction/shared';
 
@@ -83,6 +84,7 @@ export interface CompactAuctionSnapshot {
   remainingLotIds?: string[] | null;
   teamRosters: Record<string, CompactTeamRoster>;
   soldLog: CompactSoldLogEntry[];
+  teamRatings?: TeamRatingResult[] | null;
 }
 
 export interface RoomDocument {
@@ -212,6 +214,7 @@ export function serializeRoomStateToDocument(params: {
       ...(state.phase === 'AUCTION' && remainingLotIds ? { remainingLotIds } : {}),
       teamRosters,
       soldLog,
+      ...(state.phase === 'COMPLETED' && state.teamRatings ? { teamRatings: state.teamRatings } : {}),
     },
     createdAt,
     updatedAt: now,
@@ -331,6 +334,7 @@ export function deserializeDocumentToRoomState(doc: RoomDocument): RoomState {
     queuedNextSet: doc.snapshot.queuedNextSet ?? null,
     upcomingSets: doc.snapshot.upcomingSets ?? undefined,
     remainingSetCounts: doc.snapshot.remainingSetCounts ?? undefined,
+    teamRatings: doc.snapshot.teamRatings ?? undefined,
     soldLog,
   };
 }

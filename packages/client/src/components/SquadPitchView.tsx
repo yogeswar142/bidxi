@@ -146,7 +146,8 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
   const bowlers = signedItems.filter((item) => item.player.role === 'BOWLER');
 
   // Compute metrics
-  const targetSquad = roomState?.config?.minSquadSize ?? 18;
+  const maxSquadLimit = roomState?.config?.maxSquadSize ?? roomState?.config?.minSquadSize ?? 18;
+  const targetSquad = maxSquadLimit;
   const overseasLimit = roomState?.config?.maxOverseas ?? 8;
   const overseasCount = signedItems.filter(
     (item) => item.player.country !== 'India' && item.player.country !== 'IND'
@@ -174,18 +175,48 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
   const purseRatio = Math.max(0, Math.min(1, parseFloat(purseRemainingCr) / maxPurseCr));
   const pursePercent = Math.round(purseRatio * 100);
 
+  // Dynamic category formation & open slot counts scaled to mode capacity
+  const formationCapacity = isPastRecord
+    ? signedItems.length
+    : isLiveAuction
+    ? maxSquadLimit
+    : 11;
+  const remainingCapacity = Math.max(0, formationCapacity - signedItems.length);
+  const baseTargets =
+    isLiveAuction && formationCapacity <= 5
+      ? { bat: 2, mid: 2, bowl: 1 }
+      : { bat: 3, mid: 4, bowl: 4 };
+
+  let openRemaining = isPastRecord ? 0 : remainingCapacity;
+  const openBatSlots = Math.min(openRemaining, Math.max(0, baseTargets.bat - batters.length));
+  openRemaining -= openBatSlots;
+  const openMidSlots = Math.min(openRemaining, Math.max(0, baseTargets.mid - middleOrder.length));
+  openRemaining -= openMidSlots;
+  const openBowlSlots = Math.min(openRemaining, Math.max(0, baseTargets.bowl - bowlers.length));
+
+  const batSlotCount = batters.length + openBatSlots;
+  const midSlotCount = middleOrder.length + openMidSlots;
+  const bowlSlotCount = bowlers.length + openBowlSlots;
+
   // Continuous display slot numbering across the three zones (presentation only)
-  const batSlotCount = Math.max(3, batters.length);
-  const midSlotCount = Math.max(4, middleOrder.length);
   const batSlotOffset = 1;
   const midSlotOffset = batSlotOffset + batSlotCount;
   const bowlSlotOffset = midSlotOffset + midSlotCount;
+
+  const getZoneGridCols = (slotCount: number): number => {
+    if (slotCount <= 1) return 1;
+    if (slotCount <= 4) return slotCount;
+    if (slotCount === 5) return 5;
+    if (slotCount === 6) return 3;
+    if (slotCount <= 8) return 4;
+    return 5;
+  };
 
   const renderPitchZone = (
     zoneKey: 'bat' | 'mid' | 'bowl',
     zoneTitle: string,
     items: Array<{ player: Player; priceLakhs: number }>,
-    minSlots: number,
+    totalSlots: number,
     slotOffset: number,
     emptyRoleLabel: string,
     zoneEmptyIcon: React.ReactNode,
@@ -200,8 +231,14 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
         <span className={`${styles.zoneCount} tabular-nums`}>{items.length} Signed</span>
       </div>
 
-      <div className={styles.tokensWrap}>
-        {Array.from({ length: Math.max(minSlots, items.length) }).map((_, idx) => {
+      {totalSlots === 0 ? (
+        <div className={styles.zoneEmptyNote}>No players in this unit</div>
+      ) : (
+        <div
+          className={styles.tokensWrap}
+          style={{ '--zone-cols': getZoneGridCols(totalSlots) } as React.CSSProperties}
+        >
+          {Array.from({ length: totalSlots }).map((_, idx) => {
           const item = items[idx];
           const slotNum = idx + slotOffset;
 
@@ -288,7 +325,8 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </section>
   );
 
@@ -417,50 +455,65 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
                 </div>
                 <h3 className={styles.emptyHeading}>No Players Acquired Yet</h3>
                 <p className={styles.emptyText}>
-                  {currentFranchise.name} has not signed any players in this auction yet.
-                  {onBackToAuction
-                    ? ' Return to the auction stage and place bids on upcoming lots to build your squad!'
-                    : ' Head over to the live auction stage to start bidding!'}
+                  {roomState?.phase === 'LOBBY'
+                    ? `${currentFranchise.name} has no signings yet — the auction hasn't started. Once the host starts from the lobby, every signed player will appear here.`
+                    : `${currentFranchise.name} has not signed any players in this auction yet.${
+                        onBackToAuction
+                          ? ' Return to the auction stage and place bids on upcoming lots to build your squad!'
+                          : ''
+                      }`}
                 </p>
-                {onBackToAuction && (
-                  <button type="button" className={styles.emptyActionBtn} onClick={onBackToAuction}>
+                {(onBackToAuction || onBack) && (
+                  <button
+                    type="button"
+                    className={styles.emptyActionBtn}
+                    onClick={onBackToAuction || onBack}
+                  >
                     <IconBolt size={15} />
-                    <span>GO TO LIVE AUCTION</span>
+                    <span>
+                      {onBackToAuction
+                        ? 'GO TO LIVE AUCTION'
+                        : roomState?.phase === 'LOBBY'
+                        ? 'BACK TO LOBBY'
+                        : 'GO BACK'}
+                    </span>
                   </button>
                 )}
               </div>
             ) : (
-              <div className={styles.pitchZonesStack}>
-                {renderPitchZone(
-                  'bat',
-                  'TOP ORDER BATTERS',
-                  batters,
-                  3,
-                  batSlotOffset,
-                  'Open Batter Slot',
-                  <IconBat size={12} />,
-                  mobileTab === 'BAT'
-                )}
-                {renderPitchZone(
-                  'mid',
-                  'MIDDLE ORDER & ALL-ROUNDERS',
-                  middleOrder,
-                  4,
-                  midSlotOffset,
-                  'Open All-rounder / Keeper Slot',
-                  <IconBolt size={12} />,
-                  mobileTab === 'MID'
-                )}
-                {renderPitchZone(
-                  'bowl',
-                  'SPECIALIST BOWLING ATTACK',
-                  bowlers,
-                  4,
-                  bowlSlotOffset,
-                  'Open Bowler Slot',
-                  <IconFlame size={12} />,
-                  mobileTab === 'BOWL'
-                )}
+              <div className={styles.pitchScrollArea}>
+                <div className={styles.pitchZonesStack}>
+                  {renderPitchZone(
+                    'bat',
+                    'TOP ORDER BATTERS',
+                    batters,
+                    batSlotCount,
+                    batSlotOffset,
+                    'Open Batter Slot',
+                    <IconBat size={12} />,
+                    mobileTab === 'BAT'
+                  )}
+                  {renderPitchZone(
+                    'mid',
+                    'MIDDLE ORDER & ALL-ROUNDERS',
+                    middleOrder,
+                    midSlotCount,
+                    midSlotOffset,
+                    'Open All-rounder / Keeper Slot',
+                    <IconBolt size={12} />,
+                    mobileTab === 'MID'
+                  )}
+                  {renderPitchZone(
+                    'bowl',
+                    'SPECIALIST BOWLING ATTACK',
+                    bowlers,
+                    bowlSlotCount,
+                    bowlSlotOffset,
+                    'Open Bowler Slot',
+                    <IconFlame size={12} />,
+                    mobileTab === 'BOWL'
+                  )}
+                </div>
               </div>
             )}
           </div>

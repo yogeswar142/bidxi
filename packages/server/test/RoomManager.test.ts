@@ -12,6 +12,7 @@ import { RoomManager, RoomConnection, MemoryRoom } from '../src/rooms/RoomManage
 import { VerifiedSender } from '../src/auth/connectionIdentity.js';
 import { parseAndValidateClientMessage, validatePartialConfig } from '../src/validation/messages.js';
 import { createAuctionHttpServer } from '../src/dev-server.js';
+import { extractDiscordSnowflakeId, sendAuctionSummaryDMs } from '../src/discord/dmService.js';
 
 interface RecordedConnection extends RoomConnection {
   messages: ServerMessage[];
@@ -730,6 +731,64 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       wss.close();
       httpServer.closeAllConnections?.();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  });
+
+  test('sendAuctionSummaryDMs skips browser guest/account users and strips dsc_ prefix for Discord users', async () => {
+    assert.equal(extractDiscordSnowflakeId('gst_abcdef123456'), null);
+    assert.equal(extractDiscordSnowflakeId('usr_abcdef123456'), null);
+    assert.equal(extractDiscordSnowflakeId('dsc_123456789012345678'), '123456789012345678');
+    assert.equal(extractDiscordSnowflakeId('123456789012345678'), '123456789012345678');
+
+    const prevToken = process.env.DISCORD_BOT_TOKEN;
+    const prevFetch = globalThis.fetch;
+    const calledBodies: Array<{ url: string; body: any }> = [];
+
+    process.env.DISCORD_BOT_TOKEN = 'test-bot-token';
+    globalThis.fetch = (async (url: any, init: any) => {
+      calledBodies.push({ url: String(url), body: JSON.parse(init?.body || '{}') });
+      return {
+        ok: true,
+        json: async () => ({ id: 'dm_chan_1' }),
+      } as any;
+    }) as typeof fetch;
+
+    try {
+      const room = RoomManager.getInstance().createRoom('gst_web1', 'XI-DM01', undefined, undefined, 'WebHost');
+      room.state.participants['usr_web2'] = {
+        userId: 'usr_web2',
+        username: 'WebAccount',
+        role: 'PARTICIPANT',
+        teamCode: 'CSK',
+        teamName: 'CSK',
+        isHost: false,
+        isReady: true,
+        connected: true,
+        joinedAt: Date.now(),
+      };
+      room.state.participants['dsc_987654321098765432'] = {
+        userId: 'dsc_987654321098765432',
+        username: 'DiscordUser',
+        role: 'PARTICIPANT',
+        teamCode: 'MI',
+        teamName: 'MI',
+        isHost: false,
+        isReady: true,
+        connected: true,
+        joinedAt: Date.now(),
+      };
+
+      await sendAuctionSummaryDMs(room.state);
+
+      // Should open DM channel & send message ONLY for the single Discord participant, stripping `dsc_`
+      assert.equal(calledBodies.length, 2);
+      assert.equal(calledBodies[0].url, 'https://discord.com/api/v10/users/@me/channels');
+      assert.equal(calledBodies[0].body.recipient_id, '987654321098765432');
+      assert.ok(calledBodies[1].url.endsWith('/channels/dm_chan_1/messages'));
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevToken === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prevToken;
     }
   });
 });

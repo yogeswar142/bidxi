@@ -3,6 +3,36 @@ import { AuthUserProfile } from './auth';
 
 export type RoomPhase = 'LOBBY' | 'AUCTION' | 'COMPLETED';
 export type ParticipantRole = 'HOST' | 'OWNER' | 'PARTICIPANT' | 'SPECTATOR';
+export type RatingGrade = 'S' | 'A+' | 'A' | 'B' | 'C' | 'D' | 'INC';
+
+export interface TeamRatingResult {
+  rank: number;
+  teamCode: string;
+  ownerUserId: string;
+  ownerUsername: string;
+  qualified: boolean;
+  signedCount: number;
+  minSquadSize: number;
+  emptySlots: number;
+  overseasCount: number;
+  purseRemainingLakhs: number;
+  totalSpentLakhs: number;
+  overallScore: number;
+  grade: RatingGrade;
+  coreSize: number;
+  supportCount: number;
+  corePlayerIds: string[];
+  supportPlayerIds: string[];
+  coreScore: number;
+  supportScore: number | null;
+  formationScore: number;
+  efficiencyScore: number;
+  imbalancePenalty: number;
+  weakestCoreRating: number;
+  headlineSummary: string;
+  pros: string[];
+  cons: string[];
+}
 
 export interface Participant {
   userId: string;
@@ -78,6 +108,7 @@ export interface RoomState {
   queuedNextSet?: string | null;
   upcomingSets?: string[];
   remainingSetCounts?: Record<string, number>;
+  teamRatings?: TeamRatingResult[];
   soldLog: Array<{
     player: Player;
     teamCode: string | null;

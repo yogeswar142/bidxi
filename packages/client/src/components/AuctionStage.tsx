@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Player,
   RoomState,
+  TeamRatingResult,
   buildAuctionLotSequence,
   AUCTION_SET_MAP,
   MIN_PLAYER_BASE_PRICE_LAKHS,
@@ -9,11 +10,12 @@ import {
   getQuickBidIncrementsLakhs,
   getNextBidAmountLakhs,
   calculateMaxAllowedBidLakhs,
+  evaluateRoomTeamRatings,
 } from '@ipl-mock-auction/shared';
 import styles from './AuctionStage.module.css';
 import { PlayerCard } from './PlayerCard';
 import { formatPriceLakhs, IPL_TEAM_COLORS, IPL_TEAM_FULL_NAMES, getReadableTeamTextColor } from '../utils/playerArchetype';
-import { AuthenticatedUser } from '../discord/sdk';
+import { AuthenticatedUser, isRunningInDiscord } from '../discord/sdk';
 import { RoomClient } from '../ws/roomClient';
 import { audioManager } from '../utils/audioManager';
 import {
@@ -65,11 +67,16 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
 }) => {
   const [mobileDrawer, setMobileDrawer] = useState<'NONE' | 'FEED' | 'WAR_ROOM'>('NONE');
   const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [selectedRankTeam, setSelectedRankTeam] = useState<string | null>(null);
   const [hostTimerNotice, setHostTimerNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // If live room state is provided, use authoritative server lot; else fallback to solo practice mode
   const isMultiplayer = Boolean(roomState && roomState.currentLot);
+  const hasConnectedDiscord =
+    isRunningInDiscord ||
+    user?.accountType === 'discord' ||
+    Boolean(user?.id?.startsWith('dsc_'));
 
   // Practice Mode Simulation State
   const [soloIndex, setSoloIndex] = useState(0);
@@ -161,6 +168,27 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   );
 
   const isAuctionCompleted = roomState?.phase === 'COMPLETED';
+
+  const finalRankings: TeamRatingResult[] = useMemo(() => {
+    if (!roomState || roomState.phase !== 'COMPLETED') return [];
+    if (Array.isArray(roomState.teamRatings) && roomState.teamRatings.length > 0) {
+      return roomState.teamRatings;
+    }
+    return evaluateRoomTeamRatings(roomState);
+  }, [roomState]);
+
+  const activeRankedTeam: TeamRatingResult | null = useMemo(() => {
+    if (finalRankings.length === 0) return null;
+    if (selectedRankTeam) {
+      const match = finalRankings.find((r) => r.teamCode === selectedRankTeam);
+      if (match) return match;
+    }
+    if (myTeamCode) {
+      const mine = finalRankings.find((r) => r.teamCode === myTeamCode);
+      if (mine) return mine;
+    }
+    return finalRankings[0];
+  }, [finalRankings, selectedRankTeam, myTeamCode]);
 
   // Active roster and remaining purse (multiplayer vs solo practice)
   const activeRosterPlayers = isMultiplayer
@@ -668,7 +696,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
           onClick={() => setShowEndConfirm(true)}
         >
           <IconStop size={14} />
-          <span>END AUCTION &amp; SEND SQUAD DMS</span>
+          <span>{hasConnectedDiscord ? 'END AUCTION & SEND SQUAD DMS' : 'END AUCTION'}</span>
         </button>
       )}
     </div>
@@ -842,7 +870,11 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                     type="button"
                     className={styles.endAuctionBtn}
                     onClick={() => setShowEndConfirm(true)}
-                    title="Conclude auction and send final squads to Discord DMs"
+                    title={
+                      hasConnectedDiscord
+                        ? 'Conclude auction and send final squads to Discord DMs'
+                        : 'Conclude auction and lock final squads'
+                    }
                   >
                     <IconStop size={10} />
                     <span>END</span>
@@ -1317,7 +1349,9 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
             </div>
             <h3 className={styles.concludedTitle}>End Auction Early?</h3>
             <p className={styles.concludedText}>
-              Are you sure you want to conclude this auction room? The current bidding stage will close, rosters will be locked, and every manager will automatically receive their complete squad report directly in their Discord DMs.
+              {hasConnectedDiscord
+                ? 'Are you sure you want to conclude this auction room? The current bidding stage will close, rosters will be locked, and connected Discord managers will receive their squad report in Discord DMs.'
+                : 'Are you sure you want to conclude this auction room? The current bidding stage will close and all final rosters will be locked.'}
             </p>
             <div className={styles.modalActionRow}>
               <button
@@ -1335,44 +1369,324 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                   roomClient?.endAuction();
                 }}
               >
-                END &amp; SEND SQUAD DMS
+                {hasConnectedDiscord ? 'END & SEND SQUAD DMS' : 'END AUCTION'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Auction Concluded Celebration & Report Modal */}
+      {/* Auction Concluded Celebration & Dynamic Franchise Rankings Modal */}
       {isAuctionCompleted && (
         <div className={styles.modalOverlay}>
-          <div className={styles.concludedModalCard} role="dialog" aria-modal="true">
-            <div className={styles.concludedTrophy}>
-              <IconTrophy size={38} />
-            </div>
-            <h2 className={styles.concludedTitle}>AUCTION CONCLUDED!</h2>
-            <p className={styles.concludedText}>
-              The auction has concluded and final rosters are locked.
-            </p>
-
-            <div className={styles.dmSentNotice}>
-              <IconMail size={20} className={styles.dmSentIcon} />
-              <div>
-                <strong>Squad Summary Ready:</strong>
-                <div className={styles.dmSentSub}>View your full squad report on the Tactical Pitch (Discord DMs send automatically when bot DMs are enabled).</div>
+          <div
+            className={
+              finalRankings.length > 0 ? styles.concludedLeaderboardCard : styles.concludedModalCard
+            }
+            role="dialog"
+            aria-modal="true"
+            aria-label="Final Franchise Rankings"
+          >
+            <div className={styles.leaderboardHeader}>
+              <div className={styles.concludedTrophy}>
+                <IconTrophy size={32} />
+              </div>
+              <div className={styles.leaderboardTitleGroup}>
+                <h2 className={styles.concludedTitle}>FINAL FRANCHISE RANKINGS</h2>
+                <p className={styles.concludedText} style={{ margin: 0 }}>
+                  Evaluated on Playing Core formation, tactical role coverage, bench balance &amp; minimum squad completion ({roomState?.config?.minSquadSize ?? 18} players).
+                </p>
               </div>
             </div>
 
-            <div className={styles.concludedSummaryBox}>
-              <div className={styles.concludedTeamTitle}>
-                {myTeamCode ? `${myTeamCode} FRANCHISE` : 'YOUR SQUAD'}
+            {finalRankings.length > 0 && (() => {
+              const champion = finalRankings[0];
+              const coreLabel = champion.coreSize <= 5 ? 'CORE V' : 'CORE XI';
+              return (
+                <>
+                  <div
+                    className={`${styles.championBanner} ${
+                      !champion.qualified ? styles.championBannerIncomplete : ''
+                    }`}
+                  >
+                    {champion.qualified ? (
+                      <>
+                        <span className={styles.championPill}>#1 CHAMPION</span>
+                        <span className={styles.championName}>
+                          {IPL_TEAM_FULL_NAMES[champion.teamCode] || champion.teamCode} ({champion.ownerUsername})
+                        </span>
+                        <span className={`${styles.championScore} tabular-nums`}>
+                          {champion.overallScore.toFixed(1)} PTS · GRADE {champion.grade}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className={styles.incompletePill}>NO QUALIFIED CHAMPION</span>
+                        <span className={styles.championName}>
+                          No franchise reached the {champion.minSquadSize}-player minimum before close
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Desktop Formatted Leaderboard Table */}
+                  <div className={styles.leaderboardTableWrap}>
+                    <table className={styles.leaderboardTable}>
+                      <thead>
+                        <tr>
+                          <th>RANK</th>
+                          <th>FRANCHISE &amp; OWNER</th>
+                          <th>SQUAD</th>
+                          <th>{coreLabel}</th>
+                          <th>SUPPORT</th>
+                          <th>RATING</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {finalRankings.map((team) => {
+                          const isSelected = activeRankedTeam?.teamCode === team.teamCode;
+                          const isMine = team.teamCode === myTeamCode;
+                          const accentColor = getReadableTeamTextColor(
+                            team.teamCode,
+                            IPL_TEAM_COLORS[team.teamCode] || '#d4af37'
+                          );
+                          return (
+                            <tr
+                              key={team.teamCode}
+                              className={`${styles.leaderboardRow} ${
+                                isSelected ? styles.leaderboardRowSelected : ''
+                              } ${!team.qualified ? styles.leaderboardRowIncomplete : ''}`}
+                              onClick={() => setSelectedRankTeam(team.teamCode)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedRankTeam(team.teamCode);
+                                }
+                              }}
+                              tabIndex={0}
+                              role="button"
+                              aria-pressed={isSelected}
+                            >
+                              <td>
+                                <span
+                                  className={`${styles.rankBadge} ${
+                                    !team.qualified
+                                      ? styles.rankBadgeInc
+                                      : team.rank === 1
+                                      ? styles.rankBadgeGold
+                                      : team.rank === 2
+                                      ? styles.rankBadgeSilver
+                                      : team.rank === 3
+                                      ? styles.rankBadgeBronze
+                                      : ''
+                                  } tabular-nums`}
+                                >
+                                  {team.qualified ? `#${team.rank}` : 'INC'}
+                                </span>
+                              </td>
+                              <td>
+                                <div className={styles.lbTeamCell}>
+                                  <span
+                                    className={styles.lbTeamCodePill}
+                                    style={{
+                                      borderColor: accentColor,
+                                      color: accentColor,
+                                    }}
+                                  >
+                                    {team.teamCode}
+                                  </span>
+                                  <div className={styles.lbTeamMeta}>
+                                    <div className={styles.lbTeamNameRow}>
+                                      <span className={styles.lbTeamName}>
+                                        {IPL_TEAM_FULL_NAMES[team.teamCode] || team.teamCode}
+                                      </span>
+                                      {isMine && <span className={styles.lbYouTag}>YOU</span>}
+                                    </div>
+                                    <span className={styles.lbOwnerName}>@{team.ownerUsername}</span>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="tabular-nums">
+                                <span
+                                  className={
+                                    team.qualified ? styles.lbStatusQualified : styles.lbStatusMissing
+                                  }
+                                >
+                                  {team.signedCount}/{team.minSquadSize}
+                                </span>
+                                <div className={styles.lbSubCell}>
+                                  {team.qualified
+                                    ? `OS ${team.overseasCount} · ₹${(team.purseRemainingLakhs / 100).toFixed(1)}Cr left`
+                                    : `${team.emptySlots} empty`}
+                                </div>
+                              </td>
+                              <td className="tabular-nums">
+                                <strong>{team.coreScore.toFixed(1)}</strong>
+                                <div className={styles.lbSubCell}>Form {team.formationScore.toFixed(0)}</div>
+                              </td>
+                              <td className="tabular-nums">
+                                {team.supportScore !== null ? (
+                                  <>
+                                    <strong>{team.supportScore.toFixed(1)}</strong>
+                                    <div className={styles.lbSubCell}>{team.supportCount} players</div>
+                                  </>
+                                ) : (
+                                  <span className={styles.lbMuted}>—</span>
+                                )}
+                              </td>
+                              <td>
+                                <div className={styles.lbScoreCell}>
+                                  <strong className={`${styles.lbTotalScore} tabular-nums`}>
+                                    {team.overallScore.toFixed(1)}
+                                  </strong>
+                                  <span
+                                    className={`${styles.gradePill} ${
+                                      !team.qualified
+                                        ? styles.gradeInc
+                                        : team.grade === 'S' || team.grade === 'A+'
+                                        ? styles.gradeTop
+                                        : ''
+                                    }`}
+                                  >
+                                    {team.grade}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Leaderboard Cards */}
+                  <div className={styles.leaderboardMobileList}>
+                    {finalRankings.map((team) => {
+                      const isSelected = activeRankedTeam?.teamCode === team.teamCode;
+                      return (
+                        <button
+                          key={team.teamCode}
+                          type="button"
+                          className={`${styles.lbMobileCard} ${
+                            isSelected ? styles.lbMobileCardSelected : ''
+                          }`}
+                          onClick={() => setSelectedRankTeam(team.teamCode)}
+                        >
+                          <div className={styles.lbMobileTop}>
+                            <span
+                              className={`${styles.rankBadge} ${
+                                !team.qualified
+                                  ? styles.rankBadgeInc
+                                  : team.rank === 1
+                                  ? styles.rankBadgeGold
+                                  : ''
+                              } tabular-nums`}
+                            >
+                              {team.qualified ? `#${team.rank}` : 'INC'}
+                            </span>
+                            <strong>{team.teamCode}</strong>
+                            <span className={styles.lbOwnerName}>@{team.ownerUsername}</span>
+                            {team.teamCode === myTeamCode && <span className={styles.lbYouTag}>YOU</span>}
+                            <span className={`${styles.lbTotalScore} tabular-nums`} style={{ marginLeft: 'auto' }}>
+                              {team.overallScore.toFixed(1)}
+                            </span>
+                            <span className={styles.gradePill}>{team.grade}</span>
+                          </div>
+                          <div className={styles.lbMobileSub}>
+                            Squad {team.signedCount}/{team.minSquadSize} · {coreLabel} {team.coreScore.toFixed(1)}
+                            {team.supportScore !== null ? ` · Support ${team.supportScore.toFixed(1)}` : ''}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Dynamic Scouting Verdict, Pros & Cons for Selected Team */}
+                  {activeRankedTeam && (
+                    <div className={styles.scoutingPanel}>
+                      <div className={styles.scoutingHeader}>
+                        <div>
+                          <div className={styles.scoutingTitle}>
+                            {IPL_TEAM_FULL_NAMES[activeRankedTeam.teamCode] || activeRankedTeam.teamCode} · SCOUTING VERDICT
+                          </div>
+                          <p className={styles.scoutingHeadline}>{activeRankedTeam.headlineSummary}</p>
+                        </div>
+                        <div className={styles.scoutingMetricsRow}>
+                          <span className={`${styles.scoutingMetricChip} tabular-nums`}>
+                            {activeRankedTeam.coreSize <= 5 ? 'Core V' : 'Core XI'}:{' '}
+                            <strong>{activeRankedTeam.coreScore.toFixed(1)}</strong>
+                          </span>
+                          <span className={`${styles.scoutingMetricChip} tabular-nums`}>
+                            Formation: <strong>{activeRankedTeam.formationScore.toFixed(1)}</strong>
+                          </span>
+                          {activeRankedTeam.supportScore !== null && (
+                            <span className={`${styles.scoutingMetricChip} tabular-nums`}>
+                              Support: <strong>{activeRankedTeam.supportScore.toFixed(1)}</strong>
+                            </span>
+                          )}
+                          <span className={`${styles.scoutingMetricChip} tabular-nums`}>
+                            Purse Eff: <strong>{activeRankedTeam.efficiencyScore.toFixed(1)}</strong>
+                          </span>
+                          {activeRankedTeam.imbalancePenalty > 0 && (
+                            <span className={`${styles.scoutingPenaltyChip} tabular-nums`}>
+                              Imbalance: -{activeRankedTeam.imbalancePenalty.toFixed(1)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className={styles.prosConsGrid}>
+                        <div className={styles.prosBox}>
+                          <div className={styles.prosTitle}>
+                            <IconCheck size={13} /> PROS &amp; STRENGTHS
+                          </div>
+                          <ul className={styles.scoutingList}>
+                            {activeRankedTeam.pros.map((p, idx) => (
+                              <li key={idx}>{p}</li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className={styles.consBox}>
+                          <div className={styles.consTitle}>
+                            <IconAlert size={13} /> CONS &amp; WEAK SPOTS
+                          </div>
+                          <ul className={styles.scoutingList}>
+                            {activeRankedTeam.cons.map((c, idx) => (
+                              <li key={idx}>{c}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {finalRankings.length === 0 && (
+              <div className={styles.concludedSummaryBox}>
+                <div className={styles.concludedTeamTitle}>
+                  {myTeamCode ? `${myTeamCode} FRANCHISE` : 'YOUR SQUAD'}
+                </div>
+                <div className={styles.concludedStatLine}>
+                  • Players Signed: <strong className="tabular-nums">{myRoster?.players?.length ?? 0}</strong> /{' '}
+                  {roomState?.config?.maxSquadSize ?? 18}
+                </div>
+                <div className={styles.concludedStatLine}>
+                  • Purse Remaining: <strong className="tabular-nums">₹{purseRemainingCr} Cr</strong>
+                </div>
               </div>
-              <div className={styles.concludedStatLine}>
-                • Players Signed: <strong className="tabular-nums">{myRoster?.players?.length ?? 0}</strong> / {roomState?.config?.maxSquadSize ?? 18}
+            )}
+
+            {hasConnectedDiscord && (
+              <div className={styles.dmSentNotice}>
+                <IconMail size={18} className={styles.dmSentIcon} />
+                <div className={styles.dmSentSub}>
+                  Squad reports are automatically delivered to connected Discord DMs when bot DMs are enabled.
+                </div>
               </div>
-              <div className={styles.concludedStatLine}>
-                • Purse Remaining: <strong className="tabular-nums">₹{purseRemainingCr} Cr</strong>
-              </div>
-            </div>
+            )}
 
             <div className={styles.modalActionRow}>
               {onViewSquadPitch && (
@@ -1380,7 +1694,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                   type="button"
                   className={styles.viewSquadBtn}
                   onClick={onViewSquadPitch}
-                  style={{ margin: 0, flex: 1, padding: '10px' }}
+                  style={{ margin: 0, flex: 1, minHeight: '44px', padding: '10px' }}
                 >
                   <IconShield size={15} />
                   <span>VIEW SQUAD PITCH</span>
@@ -1391,7 +1705,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                   type="button"
                   className={styles.bidPaddleBtn}
                   onClick={onReturnHome}
-                  style={{ margin: 0, flex: 1, padding: '10px', fontSize: '13px' }}
+                  style={{ margin: 0, flex: 1, minHeight: '44px', padding: '10px', fontSize: '13px' }}
                 >
                   <IconHome size={15} />
                   <span>RETURN HOME</span>

@@ -24,7 +24,8 @@
   z-index: 2;
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
+  flex: 1;
+  min-height: 0;
   width: 100%;
   max-width: 1560px;
   margin: 0 auto;
@@ -191,14 +192,15 @@
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(300px, 3fr);
   gap: 16px;
-  flex: 1 0 auto;
+  flex: 1;
+  min-height: 0;
   align-items: stretch;
 }
 
 .pitchCanvas {
   position: relative;
-  min-height: 100%;
-  height: auto;
+  min-height: 0;
+  height: 100%;
   border-radius: var(--radius-lg);
   border: 1px solid rgba(16, 185, 129, 0.34);
   box-shadow:
@@ -306,17 +308,29 @@
   box-shadow: var(--focus-ring);
 }
 
-/* ================= PITCH ZONES (GROUPED CENTERED ~32PX GAP, NO OUTER BOXES) ================= */
+/* ================= PITCH ZONES (GROUPED CENTERED + DYNAMIC GRID + SCROLLING) ================= */
+
+.pitchScrollArea {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 16px;
+}
 
 .pitchZonesStack {
   position: relative;
-  z-index: 2;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 32px;
-  flex: 1;
-  padding: 24px 18px;
+  gap: 28px;
+  margin: auto 0;
+  width: 100%;
 }
 
 .pitchZone {
@@ -324,10 +338,20 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
+  width: 100%;
 }
 
 .pitchZoneMobileActive {
   display: flex;
+}
+
+.zoneEmptyNote {
+  font: 600 12px / 1.2 var(--font-body);
+  color: var(--text-muted);
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  background: rgba(8, 16, 31, 0.62);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
 }
 
 .zoneHeader {
@@ -364,11 +388,20 @@
 }
 
 .tokensWrap {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(var(--zone-cols, 4), minmax(162px, 224px));
   justify-content: center;
   gap: 10px;
+}
+
+@media (max-width: 1180px) and (min-width: 861px) {
+  .tokensWrap {
+    width: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 220px));
+  }
 }
 
 /* Signed Player Token (Bigger Cards & Bigger Jerseys) */
@@ -377,7 +410,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: clamp(202px, 23%, 236px);
+  width: 100%;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: linear-gradient(165deg, rgba(16, 29, 52, 0.94) 0%, rgba(8, 16, 31, 0.97) 100%);
@@ -398,7 +432,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: clamp(202px, 23%, 236px);
+  width: 100%;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: rgba(8, 16, 31, 0.52);
@@ -815,20 +850,24 @@
     font-size: 12px;
   }
 
+  .pitchScrollArea {
+    padding: 16px 12px;
+  }
+
   .pitchZonesStack {
-    gap: 28px;
-    padding: 16px 14px;
+    gap: 24px;
   }
 
   .tokensWrap {
     gap: 8px;
+    grid-template-columns: repeat(var(--zone-cols, 4), minmax(150px, 212px));
   }
 
   .playerToken,
   .ghostToken {
     padding: 8px 10px;
     gap: 5px;
-    width: clamp(190px, 22.5%, 222px);
+    width: 100%;
   }
 
   .tokenJerseyWrap,
@@ -899,6 +938,7 @@
   .content {
     padding: 8px 10px 12px;
     gap: 8px;
+    flex: 1 0 auto;
   }
 
   .topBar {
@@ -1035,8 +1075,13 @@
     min-height: 420px;
   }
 
-  .pitchZonesStack {
+  .pitchScrollArea {
     padding: 14px 10px;
+    overflow: visible;
+  }
+
+  .pitchZonesStack {
+    margin: 0;
     justify-content: flex-start;
     gap: 16px;
   }
@@ -1051,6 +1096,8 @@
   }
 
   .tokensWrap {
+    width: 100%;
+    display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 8px;

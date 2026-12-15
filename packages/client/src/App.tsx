@@ -53,7 +53,7 @@ export const App: React.FC = () => {
   const [roomClient, setRoomClient] = useState<RoomClient | null>(null);
   const [pastAuctions, setPastAuctions] = useState<PastAuctionRecord[]>([]);
   const [selectedPastAuction, setSelectedPastAuction] = useState<PastAuctionRecord | null>(null);
-  const [squadReturnScreen, setSquadReturnScreen] = useState<'HOME' | 'AUCTION'>('HOME');
+  const [squadReturnScreen, setSquadReturnScreen] = useState<'HOME' | 'WAR_ROOM' | 'AUCTION'>('HOME');
   const [roomConfig, setRoomConfig] = useState<RoomConfigDraft>({
     startingPurseCr: 100,
     bidTimerSeconds: 15,
@@ -405,7 +405,9 @@ export const App: React.FC = () => {
     }
     if (screen === 'SQUAD_PITCH') {
       setSelectedPastAuction(null);
-      setSquadReturnScreen(activeScreen === 'AUCTION' ? 'AUCTION' : 'HOME');
+      setSquadReturnScreen(
+        activeScreen === 'AUCTION' ? 'AUCTION' : activeScreen === 'WAR_ROOM' ? 'WAR_ROOM' : 'HOME'
+      );
     }
     setActiveScreen(screen);
   };
@@ -621,16 +623,21 @@ export const App: React.FC = () => {
           <SquadPitchView
             players={CANONICAL_PLAYERS}
             user={user}
-            roomState={squadReturnScreen === 'AUCTION' ? roomState : null}
+            roomState={
+              squadReturnScreen === 'AUCTION' || squadReturnScreen === 'WAR_ROOM' ? roomState : null
+            }
             pastAuction={selectedPastAuction}
-            backLabel={squadReturnScreen === 'AUCTION' ? '← AUCTION' : '← HOME'}
-            onBack={() => {
-              if (squadReturnScreen === 'AUCTION') {
-                setActiveScreen('AUCTION');
-              } else {
-                setActiveScreen('HOME');
-              }
-            }}
+            backLabel={
+              squadReturnScreen === 'AUCTION'
+                ? '← AUCTION'
+                : squadReturnScreen === 'WAR_ROOM'
+                ? '← LOBBY'
+                : '← HOME'
+            }
+            onBack={() => setActiveScreen(squadReturnScreen)}
+            onBackToAuction={
+              roomState?.phase === 'AUCTION' ? () => setActiveScreen('AUCTION') : undefined
+            }
           />
         )}
       </main>

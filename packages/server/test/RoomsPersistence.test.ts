@@ -513,9 +513,14 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             const resumedSnap = await gWs2.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.isPaused === false) as any;
             assert.equal(resumedSnap.state.restoredPauseNotice, false);
 
-            // Host concludes auction -> past-rooms endpoint shows finished room within 7-day retention window
+            // Host concludes auction -> receives authoritative teamRatings leaderboard & persists to past-rooms
             hWs2.send({ type: 'END_AUCTION' });
-            await hWs2.nextMessage((m) => m.type === 'AUCTION_COMPLETED');
+            const completedMsg = (await hWs2.nextMessage((m) => m.type === 'AUCTION_COMPLETED')) as any;
+            assert.ok(Array.isArray(completedMsg.summary?.teamRatings));
+            assert.equal(completedMsg.summary.teamRatings.length, 2);
+            assert.ok(typeof completedMsg.summary.teamRatings[0].headlineSummary === 'string');
+            assert.ok(Array.isArray(completedMsg.summary.teamRatings[0].pros));
+            assert.ok(Array.isArray(completedMsg.summary.teamRatings[0].cons));
             await new Promise((r) => setTimeout(r, 250));
             const pastRes = await (await fetch(`http://127.0.0.1:${port}/api/user/past-rooms`, {
               headers: { Authorization: `Bearer ${regHost.token}` },

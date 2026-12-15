@@ -18,6 +18,17 @@ const FRANCHISE_META: Record<string, FranchiseMeta> = {
   PK: { name: 'Punjab Kings', color: 0xB91C1C },
 };
 
+/**
+ * Extracts a raw 17-20 digit Discord snowflake from a participant userId (e.g. `dsc_12345...` or `12345...`).
+ * Returns null for web browser guest/account users (`gst_*`, `usr_*`) who have no Discord connection.
+ */
+export function extractDiscordSnowflakeId(userId: string): string | null {
+  if (typeof userId !== 'string') return null;
+  const trimmed = userId.trim();
+  const match = /^(?:dsc_)?(\d{17,20})$/.exec(trimmed);
+  return match ? match[1] : null;
+}
+
 export async function sendAuctionSummaryDMs(roomState: RoomState): Promise<void> {
   const botToken = process.env.DISCORD_BOT_TOKEN;
   if (!botToken) {
@@ -26,14 +37,26 @@ export async function sendAuctionSummaryDMs(roomState: RoomState): Promise<void>
   }
 
   const participants = Object.values(roomState.participants || {});
-  if (participants.length === 0) {
-    console.log('[DISCORD DM] No participants to DM for room:', roomState.roomCode);
+  const discordParticipants = participants
+    .map((participant) => ({
+      participant,
+      discordRecipientId: extractDiscordSnowflakeId(participant.userId),
+    }))
+    .filter((item): item is { participant: (typeof participants)[number]; discordRecipientId: string } =>
+      Boolean(item.discordRecipientId)
+    );
+
+  if (discordParticipants.length === 0) {
+    console.log(`[DISCORD DM] No connected Discord accounts in room ${roomState.roomCode}; skipping Discord DMs.`);
     return;
   }
 
-  console.log(`[DISCORD DM] Dispatching final squad DMs to ${participants.length} participant(s)...`);
+  console.log(`[DISCORD DM] Dispatching final squad DMs to ${discordParticipants.length} Discord participant(s)...`);
 
-  for (const participant of participants) {
+  const targetSquadSize = roomState.config?.maxSquadSize ?? roomState.config?.minSquadSize ?? 18;
+  const overseasCap = roomState.config?.maxOverseas ?? 8;
+
+  for (const { participant, discordRecipientId } of discordParticipants) {
     try {
       const teamCode = participant.teamCode;
       const teamMeta = teamCode ? FRANCHISE_META[teamCode] || { name: teamCode, color: 0xD4AF37 } : null;
@@ -64,7 +87,7 @@ export async function sendAuctionSummaryDMs(roomState: RoomState): Promise<void>
 
       const embed = {
         title: `🏏 BID XI — Final Squad: ${teamMeta ? teamMeta.name : 'Auction Participant'}`,
-        description: `**Room Code:** \`${roomState.roomCode}\`\n**Manager:** <@${participant.userId}>\n\nHere is your official squad summary from your IPL Mock Auction room!`,
+        description: `**Room Code:** \`${roomState.roomCode}\`\n**Manager:** <@${discordRecipientId}>\n\nHere is your official squad summary from your IPL Mock Auction room!`,
         color: teamMeta ? teamMeta.color : 0xD4AF37,
         fields: [
           {
@@ -74,7 +97,7 @@ export async function sendAuctionSummaryDMs(roomState: RoomState): Promise<void>
           },
           {
             name: '📋 Squad Count',
-            value: `• Signed: **${signedPlayers.length} / 18**\n• Overseas: **${overseasCount} / 8**`,
+            value: `• Signed: **${signedPlayers.length} / ${targetSquadSize}**\n• Overseas: **${overseasCount} / ${overseasCap}**`,
             inline: true,
           },
           {
@@ -96,7 +119,7 @@ export async function sendAuctionSummaryDMs(roomState: RoomState): Promise<void>
           Authorization: `Bot ${botToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ recipient_id: participant.userId }),
+        body: JSON.stringify({ recipient_id: discordRecipientId }),
       });
 
       if (!dmChannelRes.ok) {

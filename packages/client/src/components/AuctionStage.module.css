@@ -1496,6 +1496,444 @@
   box-shadow: inset 0 1px 0 rgba(253, 224, 71, 0.22), var(--shadow-elevation-2);
 }
 
+.concludedLeaderboardCard {
+  background: linear-gradient(165deg, rgba(16, 29, 52, 0.97) 0%, rgba(6, 12, 24, 0.99) 100%);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(245, 200, 75, 0.45);
+  border-top: 2px solid var(--gold-bright);
+  border-radius: var(--radius-md);
+  padding: 20px 22px;
+  width: min(980px, 95vw);
+  max-height: 92dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: inset 0 1px 0 rgba(253, 224, 71, 0.2), var(--shadow-elevation-2);
+}
+
+.leaderboardHeader {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+}
+
+.leaderboardTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.championBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.18) 0%, rgba(16, 185, 129, 0.1) 100%);
+  border: 1px solid rgba(245, 200, 75, 0.48);
+}
+
+.championBannerIncomplete {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.42);
+}
+
+.championPill {
+  font: 800 11px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--gold-gradient);
+  color: #160f02;
+}
+
+.incompletePill {
+  font: 800 11px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(239, 68, 68, 0.85);
+  color: #ffffff;
+}
+
+.championName {
+  font: 700 14px / 1.2 var(--font-body);
+  color: var(--text-primary);
+}
+
+.championScore {
+  margin-left: auto;
+  font: 800 15px / 1 var(--font-display);
+  color: var(--gold-bright);
+  letter-spacing: 0.04em;
+}
+
+.leaderboardTableWrap {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(4, 7, 15, 0.65);
+  overflow-x: auto;
+}
+
+.leaderboardTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+
+.leaderboardTable th {
+  padding: 10px 12px;
+  font: 700 11px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(11, 20, 38, 0.9);
+  white-space: nowrap;
+}
+
+.leaderboardTable td {
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  vertical-align: middle;
+}
+
+.leaderboardRow {
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.leaderboardRow:hover {
+  background: rgba(25, 45, 79, 0.45);
+}
+
+.leaderboardRow:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--cyan-electric);
+}
+
+.leaderboardRowSelected {
+  background: rgba(0, 229, 255, 0.11);
+}
+
+.leaderboardRowIncomplete {
+  opacity: 0.84;
+}
+
+.rankBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  font: 800 12px / 1 var(--font-display);
+  letter-spacing: 0.05em;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.rankBadgeGold {
+  background: var(--gold-gradient);
+  color: #160f02;
+}
+
+.rankBadgeSilver {
+  background: rgba(226, 232, 240, 0.25);
+  color: #f8fafc;
+}
+
+.rankBadgeBronze {
+  background: rgba(217, 119, 6, 0.28);
+  color: #fcd34d;
+}
+
+.rankBadgeInc {
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.lbTeamCell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lbTeamCodePill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid;
+  background: rgba(4, 7, 15, 0.78);
+  font: 800 12px / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+
+.lbTeamMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lbTeamNameRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lbTeamName {
+  font: 700 13px / 1.2 var(--font-body);
+  color: var(--text-primary);
+}
+
+.lbOwnerName {
+  font: 500 11.5px / 1.1 var(--font-body);
+  color: var(--text-muted);
+}
+
+.lbYouTag {
+  font: 800 9.5px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(0, 229, 255, 0.18);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  color: var(--text-cyan);
+}
+
+.lbStatusQualified {
+  font-weight: 700;
+  color: var(--turf-bright);
+}
+
+.lbStatusMissing {
+  font-weight: 700;
+  color: #fca5a5;
+}
+
+.lbSubCell {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.lbMuted {
+  color: var(--text-muted);
+}
+
+.lbScoreCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lbTotalScore {
+  font: 800 19px / 1 var(--font-display);
+  color: var(--text-primary);
+}
+
+.gradePill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font: 800 12px / 1 var(--font-display);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+}
+
+.gradeTop {
+  background: rgba(245, 200, 75, 0.2);
+  border-color: rgba(245, 200, 75, 0.55);
+  color: var(--gold-bright);
+}
+
+.gradeInc {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.leaderboardMobileList {
+  display: none;
+}
+
+.scoutingPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(8, 16, 31, 0.88);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  text-align: left;
+}
+
+.scoutingHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scoutingTitle {
+  font: 800 12px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--text-cyan);
+  margin-bottom: 4px;
+}
+
+.scoutingHeadline {
+  margin: 0;
+  font: 600 13.5px / 1.4 var(--font-body);
+  color: var(--text-primary);
+}
+
+.scoutingMetricsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scoutingMetricChip {
+  font: 600 11.5px / 1 var(--font-body);
+  padding: 5px 9px;
+  border-radius: var(--radius-xs);
+  background: rgba(4, 7, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-secondary);
+}
+
+.scoutingPenaltyChip {
+  font: 700 11.5px / 1 var(--font-body);
+  padding: 5px 9px;
+  border-radius: var(--radius-xs);
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  color: #fca5a5;
+}
+
+.prosConsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.prosBox,
+.consBox {
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  background: rgba(4, 7, 15, 0.58);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.consBox {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.prosTitle,
+.consTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 800 11px / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.prosTitle {
+  color: var(--turf-bright);
+}
+
+.consTitle {
+  color: #fbbf24;
+}
+
+.scoutingList {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: 500 12px / 1.35 var(--font-body);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 680px) {
+  .concludedLeaderboardCard {
+    padding: 14px 12px;
+    gap: 10px;
+  }
+
+  .leaderboardHeader {
+    gap: 10px;
+  }
+
+  .leaderboardTableWrap {
+    display: none;
+  }
+
+  .leaderboardMobileList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .lbMobileCard {
+    width: 100%;
+    text-align: left;
+    min-height: 48px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(4, 7, 15, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--text-primary);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .lbMobileCardSelected {
+    border-color: var(--border-cyan);
+    background: rgba(0, 229, 255, 0.1);
+  }
+
+  .lbMobileTop {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .lbMobileSub {
+    font: 500 11.5px / 1.2 var(--font-body);
+    color: var(--text-secondary);
+  }
+
+  .prosConsGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .championScore {
+    margin-left: 0;
+  }
+}
+
 .modalIconDanger {
   color: var(--red-hammer);
   margin-bottom: 8px;

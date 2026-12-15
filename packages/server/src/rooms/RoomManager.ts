@@ -14,6 +14,7 @@ import {
   getDefaultBidIncrementLakhs,
   validateBidAmount,
   calculateMaxAllowedBidLakhs,
+  evaluateRoomTeamRatings,
 } from '@ipl-mock-auction/shared';
 import { sendAuctionSummaryDMs } from '../discord/dmService.js';
 import { VerifiedSender, sanitizeAvatarUrl, sanitizeUsername } from '../auth/connectionIdentity.js';
@@ -944,6 +945,7 @@ export class MemoryRoom {
     this.state.queuedNextSet = null;
     this.state.upcomingSets = undefined;
     this.state.remainingSetCounts = undefined;
+    this.state.teamRatings = undefined;
     this.state.soldLog = [];
     this.state.teamRosters = createInitialRosters(this.state.config.startingPurseCr);
 
@@ -972,10 +974,14 @@ export class MemoryRoom {
       this.state.currentLot.lotEndsAt = null;
     }
 
+    const teamRatings = evaluateRoomTeamRatings(this.state);
+    this.state.teamRatings = teamRatings;
+
     const summary = {
       totalPlayersSold: this.state.soldLog.filter((s) => s.status === 'SOLD').length,
       teamRosters: this.state.teamRosters,
       participants: this.state.participants,
+      teamRatings,
     };
 
     this.persistImmediate('room_finished');
