@@ -361,6 +361,9 @@ export const App: React.FC = () => {
         return;
       }
       setCurrentRoomCode(data.roomCode);
+      if (data?.state) {
+        setRoomState(data.state);
+      }
       setRoomConfig(config);
       connectToRoom(data.roomCode, undefined, config);
       setActiveScreen('WAR_ROOM');
@@ -384,6 +387,9 @@ export const App: React.FC = () => {
         return;
       }
       setCurrentRoomCode(normalizedCode);
+      if (data?.state) {
+        setRoomState(data.state);
+      }
       connectToRoom(normalizedCode);
       setActiveScreen(data?.state?.phase === 'AUCTION' || data?.state?.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
     } catch (err: any) {
@@ -405,9 +411,11 @@ export const App: React.FC = () => {
     }
     if (screen === 'SQUAD_PITCH') {
       setSelectedPastAuction(null);
-      setSquadReturnScreen(
-        activeScreen === 'AUCTION' ? 'AUCTION' : activeScreen === 'WAR_ROOM' ? 'WAR_ROOM' : 'HOME'
-      );
+      if (activeScreen !== 'SQUAD_PITCH') {
+        setSquadReturnScreen(
+          activeScreen === 'AUCTION' ? 'AUCTION' : activeScreen === 'WAR_ROOM' ? 'WAR_ROOM' : 'HOME'
+        );
+      }
     }
     setActiveScreen(screen);
   };
@@ -623,9 +631,7 @@ export const App: React.FC = () => {
           <SquadPitchView
             players={CANONICAL_PLAYERS}
             user={user}
-            roomState={
-              squadReturnScreen === 'AUCTION' || squadReturnScreen === 'WAR_ROOM' ? roomState : null
-            }
+            roomState={selectedPastAuction ? null : roomState}
             pastAuction={selectedPastAuction}
             backLabel={
               squadReturnScreen === 'AUCTION'
