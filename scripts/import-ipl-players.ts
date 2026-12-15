@@ -201,67 +201,126 @@ export function determineCappedStatus(country: string, tMat: number, name: strin
  * Deterministic rating formula based on T20 / IPL stats
  * Produces balanced 0-100 scores across batting, bowling, and fielding
  */
+const clamp = (val: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, val));
+
 export function calculateRatings(row: RawPlayerRow, role: string) {
-  const runs = parseNum(row.Runs) || parseNum(row.TRuns);
-  const avg = parseNullableNum(row.Avg) || parseNullableNum(row.TAvg) || 15;
-  const sr = parseNullableNum(row.SR) || parseNullableNum(row.TSR) || 110;
-  const fours = parseNum(row['4s']) || parseNum(row['T4s']);
-  const sixes = parseNum(row['6s']) || parseNum(row['T6s']);
+  const runs = parseNum(row.Runs);
+  const bf = parseNum(row.BF);
+  const inns = parseNum(row.Inns);
+  const no = parseNum(row.NO);
+  const fours = parseNum(row['4s']);
+  const sixes = parseNum(row['6s']);
+  const f50 = parseNum(row['50s']);
+  const f100 = parseNum(row['100s']);
 
-  const wkts = parseNum(row.B_Wkts) || parseNum(row.B_TWkts);
-  const econ = parseNullableNum(row.B_Econ) || parseNullableNum(row.B_TEcon) || 8.5;
-  const bSr = parseNullableNum(row.B_SR) || parseNullableNum(row.B_TSR) || 24;
+  const truns = parseNum(row.TRuns);
+  const tbf = parseNum(row.TBF);
+  const tinns = parseNum(row.TInns);
+  const tno = parseNum(row.TNO);
+  const tfours = parseNum(row.T4s);
+  const tsixes = parseNum(row.T6s);
+  const tf50 = parseNum(row.T50s);
+  const tf100 = parseNum(row.T100s);
 
-  // Batting score calculation (0 - 100)
-  // Derived from factual statistics: Runs, Avg, SR
-  let battingScore = 40;
-  if (runs > 0) {
-    const avgScore = Math.min(35, (avg / 40) * 35);
-    const srScore = Math.min(40, ((sr - 100) / 60) * 40);
-    const volumeScore = Math.min(25, (runs / 3000) * 25);
-    battingScore = Math.max(30, Math.min(99, Math.round(avgScore + srScore + volumeScore)));
-  } else if (role === 'BOWLER') {
+  const capExp = parseNum(row['CAPTAINCY EXP']);
+  const mat = parseNum(row.Mat);
+  const tmat = parseNum(row.TMat);
+
+  const bBalls = parseNum(row.B_Balls);
+  const bRuns = parseNum(row.B_Runs);
+  const bWkts = parseNum(row.B_Wkts);
+  const b4 = parseNum(row.B_4w);
+  const b5 = parseNum(row.B_5w);
+
+  const btBalls = parseNum(row.B_TBalls);
+  const btRuns = parseNum(row.B_TRuns);
+  const btWkts = parseNum(row.B_TWkts);
+  const bt4 = parseNum(row.B_T4w);
+  const bt5 = parseNum(row.B_T5w);
+
+  // 1. Batting Score (IPL + T20I pooled with Bayesian prior shrinkage)
+  let battingScore = 35;
+  const totalBatRuns = runs + truns;
+  if (totalBatRuns === 0 && role === 'BOWLER') {
     // Pure bowler baseline batting rating (tailender estimate, fully deterministic)
     battingScore = 35;
+  } else if (totalBatRuns === 0 && bf + tbf === 0) {
+    battingScore = role === 'ALL_ROUNDER' ? 40 : 48;
+  } else {
+    const wIpl = 1.0;
+    const wT20i = 0.85;
+    const effBf = bf * wIpl + tbf * wT20i;
+    const effRuns = runs * wIpl + truns * wT20i;
+    const effOuts = Math.max(0.5, (inns - no) * wIpl + (tinns - tno) * wT20i);
+    const effBounds = (fours + sixes * 1.4) * wIpl + (tfours + tsixes * 1.4) * wT20i;
+    const priorBf = 200;
+
+    const regAvg = (effRuns + 17 * (priorBf / 22)) / (effOuts + priorBf / 22);
+    const regSr = ((effRuns + 112 * (priorBf / 100)) / (effBf + priorBf)) * 100;
+    const boundPct = ((effBounds + 0.13 * priorBf) / (effBf + priorBf)) * 100;
+    const milestones = f50 + f100 * 2.5 + (tf50 + tf100 * 2.5) * 0.85;
+    const batVol = Math.log10(Math.max(10, effRuns + 20)) * 7.2 + Math.min(10, milestones * 0.24);
+    const batRaw = clamp(regAvg, 8, 48) * 0.98 + (clamp(regSr, 95, 195) - 95) * 0.34 + boundPct * 0.48 + batVol;
+    battingScore = Math.round(clamp(32 + (batRaw - 26) * 0.82, 34, 99));
   }
 
-  // Bowling score calculation (0 - 100)
-  // Derived from factual statistics: Wkts, Econ, SR
-  let bowlingScore = 40;
-  if (wkts > 0) {
-    const wktScore = Math.min(45, (wkts / 120) * 45);
-    const econScore = Math.max(0, Math.min(40, ((11 - econ) / 4.5) * 40));
-    const srBonus = Math.max(0, Math.min(15, ((28 - bSr) / 14) * 15));
-    bowlingScore = Math.max(30, Math.min(99, Math.round(wktScore + econScore + srBonus)));
-  } else if (role === 'BATTER' || role === 'WICKET_KEEPER') {
+  // 2. Bowling Score (IPL + T20I pooled with Bayesian prior shrinkage)
+  let bowlingScore = 30;
+  const totalWkts = bWkts + btWkts;
+  if (totalWkts === 0 && (role === 'BATTER' || role === 'WICKET_KEEPER')) {
     // Non-bowler baseline rating
     bowlingScore = 30;
+  } else if (bBalls + btBalls === 0) {
+    bowlingScore = role === 'ALL_ROUNDER' ? 38 : 48;
+  } else {
+    const wIpl = 1.0;
+    const wT20i = 0.88;
+    const effBalls = bBalls * wIpl + btBalls * wT20i;
+    const effConceded = bRuns * wIpl + btRuns * wT20i;
+    const effWkts = bWkts * wIpl + btWkts * wT20i;
+    const effHauls = (b4 + b5 * 2) * wIpl + (bt4 + bt5 * 2) * wT20i;
+    const priorBalls = 160;
+
+    const regEcon = ((effConceded + (9.3 / 6) * priorBalls) / (effBalls + priorBalls)) * 6;
+    const regBAvg = (effConceded + 36 * (priorBalls / 24)) / (effWkts + priorBalls / 24);
+    const regBSR = (effBalls + priorBalls) / (effWkts + priorBalls / 24);
+    const wktVol = Math.log10(Math.max(5, effWkts + 4)) * 9.2 + Math.min(7, effHauls * 0.9);
+    const econComp = clamp((10.5 - regEcon) * 8.4, 0, 38);
+    const avgComp = clamp((42 - regBAvg) * 1.08, 0, 26);
+    const srComp = clamp((30 - regBSR) * 1.25, 0, 22);
+    const bowlRaw = econComp + avgComp + srComp + wktVol;
+    bowlingScore = Math.round(clamp(32 + (bowlRaw - 18) * 0.84, 34, 99));
   }
 
-  // Fielding baseline (age & role adjusted game-balancing estimate)
-  // NOTE: The dataset does not contain catches/run-outs/stumpings; this is an estimated game-balancing metric.
-  const age = parseNum(row.AGE) || 28;
-  let fieldingScore = 70;
-  if (role === 'WICKET_KEEPER') fieldingScore = 82;
-  if (age < 26) fieldingScore += 5;
-  if (age > 34) fieldingScore -= 8;
-  fieldingScore = Math.max(50, Math.min(95, fieldingScore));
+  // 3. Fielding Score (55-95)
+  const totalMatches = mat + tmat;
+  const fieldingScore = Math.round(
+    clamp(62 + Math.min(20, totalMatches * 0.08) + (role === 'WICKET_KEEPER' ? 8 : 0) + Math.min(4, capExp * 0.5), 55, 95)
+  );
 
-  // Overall rating weighted by primary role
-  let overall = 60;
+  // 4. Overall rating combining batting & bowling fairly across roles -> 60..99
+  let composite = 40;
   if (role === 'BATTER' || role === 'WICKET_KEEPER') {
-    overall = Math.round(battingScore * 0.75 + fieldingScore * 0.25);
+    const bowlBonus = Math.max(0, bowlingScore - 48) * 0.22;
+    const wkBonus = role === 'WICKET_KEEPER' ? 1.0 : 0;
+    composite = battingScore + bowlBonus + wkBonus + (fieldingScore - 72) * 0.05;
   } else if (role === 'BOWLER') {
-    overall = Math.round(bowlingScore * 0.75 + fieldingScore * 0.25);
-  } else if (role === 'ALL_ROUNDER') {
-    overall = Math.round(battingScore * 0.45 + bowlingScore * 0.45 + fieldingScore * 0.1);
+    const batBonus = Math.max(0, battingScore - 40) * 0.2;
+    composite = bowlingScore + batBonus + (fieldingScore - 72) * 0.05;
+  } else {
+    const hi = Math.max(battingScore, bowlingScore);
+    const lo = Math.min(battingScore, bowlingScore);
+    const dualSynergy = lo >= 64 ? 6.0 + (lo - 64) * 0.24 : lo >= 50 ? (lo - 50) * 0.4 : 0;
+    composite = hi * 0.65 + lo * 0.35 + dualSynergy + (fieldingScore - 72) * 0.05;
   }
+
+  const overall = Math.round(clamp(60 + ((composite - 39) / (94.0 - 39)) * 39, 60, 99));
 
   return {
-    battingRating: Math.max(30, Math.min(99, battingScore)),
-    bowlingRating: Math.max(30, Math.min(99, bowlingScore)),
-    fieldingRating: Math.max(50, Math.min(95, fieldingScore)),
-    overallRating: Math.max(50, Math.min(99, overall)),
+    battingRating: clamp(battingScore, 30, 99),
+    bowlingRating: clamp(bowlingScore, 30, 99),
+    fieldingRating: clamp(fieldingScore, 50, 95),
+    overallRating: overall,
   };
 }
 
@@ -270,10 +329,10 @@ export function calculateRatings(row: RawPlayerRow, role: string) {
  * NOTE: These are game-balancing tiers designed for our mock auction rules, not a claim of official IPL regulatory rules.
  */
 export function determineBasePriceLakhs(overallRating: number, soldPriceStr: string): number {
-  if (overallRating >= 85) return 200; // 2 Cr
-  if (overallRating >= 78) return 150; // 1.5 Cr
-  if (overallRating >= 72) return 100; // 1 Cr
-  if (overallRating >= 65) return 50;  // 50 Lakhs
+  if (overallRating >= 89) return 200; // 2 Cr
+  if (overallRating >= 82) return 150; // 1.5 Cr
+  if (overallRating >= 75) return 100; // 1 Cr
+  if (overallRating >= 68) return 50;  // 50 Lakhs
   return 20;                           // 20 Lakhs
 }
 
@@ -350,6 +409,41 @@ export function transformRow(row: RawPlayerRow, index: number) {
         fourWickets: parseNum(row.B_4w),
         fiveWickets: parseNum(row.B_5w),
       },
+      ...(tMat > 0 || parseNum(row.TInns) > 0
+        ? {
+            t20iBatting: {
+              matches: tMat,
+              innings: parseNum(row.TInns),
+              runs: parseNum(row.TRuns),
+              ballsFaced: parseNum(row.TBF),
+              highestScore: parseNum(row.THS),
+              average: parseNullableNum(row.TAvg),
+              strikeRate: parseNullableNum(row.TSR),
+              notOuts: parseNum(row.TNO),
+              fours: parseNum(row.T4s),
+              sixes: parseNum(row.T6s),
+              ducks: parseNum(row.T0s),
+              fifties: parseNum(row.T50s),
+              hundreds: parseNum(row.T100s),
+            },
+          }
+        : {}),
+      ...(parseNum(row.B_TInns) > 0
+        ? {
+            t20iBowling: {
+              innings: parseNum(row.B_TInns),
+              balls: parseNum(row.B_TBalls),
+              runsConceded: parseNum(row.B_TRuns),
+              maidens: parseNum(row.B_TMaidens),
+              wickets: parseNum(row.B_TWkts),
+              average: parseNullableNum(row.B_TAvg),
+              economy: parseNullableNum(row.B_TEcon),
+              strikeRate: parseNullableNum(row.B_TSR),
+              fourWickets: parseNum(row.B_T4w),
+              fiveWickets: parseNum(row.B_T5w),
+            },
+          }
+        : {}),
     },
     auction: {
       basePriceLakhs,

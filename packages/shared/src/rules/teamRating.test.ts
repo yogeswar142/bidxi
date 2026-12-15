@@ -184,7 +184,7 @@ describe('Team Rating & Leaderboard Engine (All Modes)', () => {
     const eliteOS = CANONICAL_PLAYERS.filter((p) => p.isOverseas && p.auction.overallRating >= 70)
       .slice(0, 8)
       .map((p) => p.id);
-    const weakDomestic = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.auction.overallRating <= 52)
+    const weakDomestic = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.auction.overallRating <= 63)
       .slice(0, 10)
       .map((p) => p.id);
 
@@ -208,7 +208,7 @@ describe('Team Rating & Leaderboard Engine (All Modes)', () => {
 
   test('ranks diverse 11-player (Playing XI mode) squads with distinct scores and dynamic 1-line verdicts', () => {
     const lowTailIds = CANONICAL_PLAYERS.filter(
-      (p) => !p.isOverseas && p.auction.overallRating === 50 && p.role !== 'WICKET_KEEPER'
+      (p) => !p.isOverseas && p.auction.overallRating <= 63 && p.role !== 'WICKET_KEEPER'
     )
       .slice(0, 7)
       .map((p) => p.id);

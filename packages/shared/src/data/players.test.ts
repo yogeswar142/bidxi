@@ -56,7 +56,7 @@ describe('Player Dataset Validation Tests', () => {
 
   test('game ratings are bounded between 30 and 99 with reasonable distributions', () => {
     for (const p of players) {
-      expect(p.auction.overallRating).toBeGreaterThanOrEqual(50);
+      expect(p.auction.overallRating).toBeGreaterThanOrEqual(60);
       expect(p.auction.overallRating).toBeLessThanOrEqual(99);
       expect(p.auction.battingRating).toBeGreaterThanOrEqual(30);
       expect(p.auction.battingRating).toBeLessThanOrEqual(99);
@@ -118,7 +118,9 @@ describe('Player Dataset Validation Tests', () => {
 
   test('pure bowler tailender batting edge-case is handled gracefully', () => {
     // Pure bowlers with 0 runs should receive deterministic baseline tailender score (35)
-    const pureBowlersWithZeroRuns = players.filter((p) => p.role === 'BOWLER' && p.stats.iplBatting?.runs === 0);
+    const pureBowlersWithZeroRuns = players.filter(
+      (p) => p.role === 'BOWLER' && p.stats.iplBatting?.runs === 0 && (p.stats.t20iBatting?.runs ?? 0) === 0
+    );
     expect(pureBowlersWithZeroRuns.length).toBeGreaterThan(0);
     for (const b of pureBowlersWithZeroRuns) {
       expect(b.auction.battingRating).toBe(35);
@@ -127,7 +129,12 @@ describe('Player Dataset Validation Tests', () => {
 
   test('non-bowler bowling rating edge-case is handled gracefully', () => {
     // Pure batters with 0 wickets should receive baseline 30 bowling rating
-    const pureBattersWithZeroWickets = players.filter((p) => (p.role === 'BATTER' || p.role === 'WICKET_KEEPER') && p.stats.iplBowling?.wickets === 0);
+    const pureBattersWithZeroWickets = players.filter(
+      (p) =>
+        (p.role === 'BATTER' || p.role === 'WICKET_KEEPER') &&
+        p.stats.iplBowling?.wickets === 0 &&
+        (p.stats.t20iBowling?.wickets ?? 0) === 0
+    );
     expect(pureBattersWithZeroWickets.length).toBeGreaterThan(0);
     for (const b of pureBattersWithZeroWickets) {
       expect(b.auction.bowlingRating).toBe(30);
