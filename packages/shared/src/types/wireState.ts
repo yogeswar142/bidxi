@@ -67,6 +67,7 @@ export interface WireRoomState {
   setVotingState?: SetVotingState | null;
   queuedNextSet?: string | null;
   upcomingSets?: string[];
+  upcomingPlayerIds?: string[];
   remainingSetCounts?: Record<string, number>;
   teamRatings?: TeamRatingResult[];
   teamWarnings?: Record<string, TeamXIWarning>;

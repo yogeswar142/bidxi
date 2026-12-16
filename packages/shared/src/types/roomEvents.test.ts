@@ -340,6 +340,7 @@ describe('applyRoomServerEvent parity with snapshots', () => {
       turnState: 'OVER_LOCK',
       phase: 'FIRST_INNINGS',
       turnEndsAt: 1030000,
+      revealEndsAt: 1006600,
       battingLocked: false,
       bowlingLocked: false,
       inningsDelta: {
@@ -375,8 +376,22 @@ describe('applyRoomServerEvent parity with snapshots', () => {
 
     const m = state?.activeMatches?.['t1-M1'];
     expect(m?.turnId).toBe(2);
+    expect(m?.revealEndsAt).toBe(1006600);
     expect(m?.innings1?.runs).toBe(12);
     expect(m?.innings1?.batters.p1.runs).toBe(8);
     expect(m?.innings1?.bowlers.b1.runsConceded).toBe(12);
+
+    state = applyRoomServerEvent(state, {
+      type: 'TOURNAMENT_PAUSED',
+      pausedRemainingByMatch: { 't1-M1': 19000 },
+    });
+    expect(state?.activeMatches?.['t1-M1'].revealEndsAt).toBeNull();
+
+    state = applyRoomServerEvent(state, {
+      type: 'TOURNAMENT_RESUMED',
+      turnDeadlinesByMatch: { 't1-M1': { xiPrepEndsAt: null, turnEndsAt: 1035000, revealEndsAt: 1011000 } },
+    });
+    expect(state?.activeMatches?.['t1-M1'].revealEndsAt).toBe(1011000);
+    expect(state?.activeMatches?.['t1-M1'].turnEndsAt).toBe(1035000);
   });
 });

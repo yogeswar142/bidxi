@@ -82,6 +82,7 @@ export interface MatchPublicState {
   bowlingFirstCode: string | null;
   xiPrepEndsAt: number | null;
   turnEndsAt: number | null;
+  revealEndsAt?: number | null;
   pausedRemainingMs: number | null;
   xiSubmitted: { teamA: boolean; teamB: boolean };
   submittedXIs: Record<string, string[]>;
@@ -233,6 +234,7 @@ export interface RoomState {
   setVotingState?: SetVotingState | null;
   queuedNextSet?: string | null;
   upcomingSets?: string[];
+  upcomingPlayerIds?: string[];
   remainingSetCounts?: Record<string, number>;
   teamRatings?: TeamRatingResult[];
   teamWarnings?: Record<string, TeamXIWarning>;
@@ -306,6 +308,7 @@ export type ServerMessage =
       lotEndsAt: number;
       revealAt?: number | null;
       upcomingSets: string[];
+      upcomingPlayerIds?: string[];
       remainingSetCounts: Record<string, number>;
       queuedNextSet: string | null;
       isPaused: boolean;
@@ -388,6 +391,7 @@ export type ServerMessage =
       turnState: MatchTurnState;
       phase: MatchPublicState['phase'];
       turnEndsAt: number | null;
+      revealEndsAt?: number | null;
       battingLocked: boolean;
       bowlingLocked: boolean;
       inningsDelta: MatchInningsDelta;
@@ -419,7 +423,7 @@ export type ServerMessage =
   | { type: 'TOURNAMENT_PAUSED'; pausedRemainingByMatch: Record<string, number>; seq?: number; serverTime?: number }
   | {
       type: 'TOURNAMENT_RESUMED';
-      turnDeadlinesByMatch: Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null }>;
+      turnDeadlinesByMatch: Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null; revealEndsAt?: number | null }>;
       seq?: number;
       serverTime?: number;
     }

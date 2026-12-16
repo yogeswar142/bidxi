@@ -122,6 +122,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
         phase: 'AUCTION',
         currentLotIndex: msg.lotIndex,
         upcomingSets: msg.upcomingSets,
+        ...(msg.upcomingPlayerIds !== undefined ? { upcomingPlayerIds: msg.upcomingPlayerIds } : {}),
         remainingSetCounts: msg.remainingSetCounts,
         queuedNextSet: msg.queuedNextSet,
         ...(prev.setVotingState !== undefined ? { setVotingState: null } : {}),
@@ -284,6 +285,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
       return {
         ...prev,
         phase: 'COMPLETED',
+        upcomingPlayerIds: [],
         isPaused: false,
         restoredPauseNotice: false,
         pausedRemainingMs: null,
@@ -438,6 +440,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
             turnState: msg.turnState,
             phase: msg.phase,
             turnEndsAt: msg.turnEndsAt,
+            ...(msg.revealEndsAt !== undefined ? { revealEndsAt: msg.revealEndsAt } : { revealEndsAt: null }),
             battingLocked: msg.battingLocked,
             bowlingLocked: msg.bowlingLocked,
             [delta.inningsKey]: updatedInnings,
@@ -505,6 +508,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
       return {
         ...prev,
         phase: 'COMPLETED',
+        upcomingPlayerIds: [],
         isPaused: false,
         restoredPauseNotice: false,
         pausedRemainingMs: null,
@@ -522,6 +526,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
             ...nextMatches[id],
             turnEndsAt: null,
             xiPrepEndsAt: null,
+            revealEndsAt: null,
             pausedRemainingMs: remMs,
           };
         }
@@ -543,6 +548,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
             ...nextMatches[id],
             xiPrepEndsAt: deadlines.xiPrepEndsAt,
             turnEndsAt: deadlines.turnEndsAt,
+            ...(deadlines.revealEndsAt !== undefined ? { revealEndsAt: deadlines.revealEndsAt } : { revealEndsAt: null }),
             pausedRemainingMs: null,
           };
         }

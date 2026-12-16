@@ -54,6 +54,7 @@ export interface RoomLifecycleOptions {
   xiPrepSeconds?: number;
   matchTurnSeconds?: number;
   nextBatterSeconds?: number;
+  perBallRevealMs?: number;
 }
 
 const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
@@ -69,6 +70,7 @@ const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
   xiPrepSeconds: 60,
   matchTurnSeconds: 15,
   nextBatterSeconds: 10,
+  perBallRevealMs: 1100,
 };
 
 function syncParticipantRole(p: Participant): Participant {
@@ -218,6 +220,7 @@ export class MemoryRoom {
         xiPrepSeconds: this.options.xiPrepSeconds,
         matchTurnSeconds: this.options.matchTurnSeconds,
         nextBatterSeconds: this.options.nextBatterSeconds,
+        perBallRevealMs: this.options.perBallRevealMs,
       }
     );
   }
@@ -1224,6 +1227,7 @@ export class MemoryRoom {
     this.state.setVotingState = null;
     this.state.queuedNextSet = null;
     this.state.upcomingSets = undefined;
+    this.state.upcomingPlayerIds = undefined;
     this.state.remainingSetCounts = undefined;
     this.state.teamRatings = undefined;
     this.state.teamWarnings = undefined;
@@ -1255,6 +1259,7 @@ export class MemoryRoom {
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
     this.pausedRevealRemainingMs = null;
+    this.state.upcomingPlayerIds = [];
     this.finishedAt = new Date();
     if (this.state.currentLot) {
       this.state.currentLot.lotEndsAt = null;
@@ -1339,6 +1344,7 @@ export class MemoryRoom {
           .filter((s) => s !== currentSetCode)
       )
     );
+    const upcomingPlayerIds = this.auctionLots.slice(index + 1).map((p) => p.id);
 
     const now = Date.now();
     const revealDelayMs = Math.max(0, this.options.revealDelayMs);
@@ -1348,6 +1354,7 @@ export class MemoryRoom {
 
     this.state.currentLotIndex = index;
     this.state.upcomingSets = upcomingSets;
+    this.state.upcomingPlayerIds = upcomingPlayerIds;
     this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, index + 1);
     this.state.queuedNextSet = this.state.queuedNextSet ?? null;
     this.state.isPaused = false;
@@ -1386,6 +1393,7 @@ export class MemoryRoom {
       lotEndsAt,
       revealAt,
       upcomingSets,
+      upcomingPlayerIds,
       remainingSetCounts: this.state.remainingSetCounts,
       queuedNextSet: this.state.queuedNextSet ?? null,
       isPaused: false,
@@ -1436,10 +1444,18 @@ export class MemoryRoom {
     }, delayMs);
   }
 
+  private isTeamSquadFull(teamCode?: string | null): boolean {
+    if (!teamCode) return false;
+    const maxSquadSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
+    const roster = this.state.teamRosters[teamCode];
+    return Boolean(roster && roster.players.length >= maxSquadSize);
+  }
+
   private getActiveSkipVoterPool(): Participant[] {
     const now = Date.now();
     return Object.values(this.state.participants).filter((p) => {
       if (p.role === 'SPECTATOR' || !p.teamCode) return false;
+      if (this.isTeamSquadFull(p.teamCode)) return false;
       if (this.explicitlyLeftUsers.has(p.userId)) return false;
       if (p.connected) return true;
       // Preserve seat protection during brief accidental disconnects
@@ -1463,6 +1479,14 @@ export class MemoryRoom {
     }
     if (!participant.teamCode) {
       this.sendToUser(userId, { type: 'ERROR', code: 'NO_TEAM_CLAIMED', message: 'Only team owners can vote to skip or pass.' });
+      return;
+    }
+    if (this.isTeamSquadFull(participant.teamCode)) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'SQUAD_FULL',
+        message: 'Your squad has reached its maximum size and is automatically skipped on remaining lots.',
+      });
       return;
     }
 

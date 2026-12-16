@@ -39,6 +39,7 @@ export interface TournamentRunnerTimingOptions {
   xiPrepSeconds: number;
   matchTurnSeconds: number;
   nextBatterSeconds: number;
+  perBallRevealMs?: number;
 }
 
 export interface TournamentHostCallbacks {
@@ -78,7 +79,9 @@ interface RuntimeMatch {
   isPlayoff: boolean;
   xiPrepEndsAt: number | null;
   turnEndsAt: number | null;
+  revealEndsAt: number | null;
   pausedRemainingMs: number | null;
+  pausedRevealRemainingMs: number | null;
   submittedXIs: Record<string, string[]>;
   battingLock: PendingBattingLock | null;
   bowlingLock: PendingBowlingLock | null;
@@ -243,7 +246,9 @@ export class TournamentMatchRunner {
         isPlayoff: p.isPlayoff,
         xiPrepEndsAt: null,
         turnEndsAt: null,
+        revealEndsAt: null,
         pausedRemainingMs: restoredRem,
+        pausedRevealRemainingMs: null,
         submittedXIs: { ...(p.submittedXIs || {}) },
         battingLock: p.battingLock ? { ...p.battingLock } : null,
         bowlingLock: p.bowlingLock ? { ...p.bowlingLock } : null,
@@ -272,9 +277,12 @@ export class TournamentMatchRunner {
       }
       const deadline = m.turnState === 'XI_PREP' ? m.xiPrepEndsAt : m.turnEndsAt;
       const remMs = deadline !== null ? Math.max(1000, deadline - now) : this.getDefaultDurationMs(m.turnState);
+      const revRemMs = m.revealEndsAt !== null && m.revealEndsAt > now ? m.revealEndsAt - now : null;
       m.pausedRemainingMs = remMs;
+      m.pausedRevealRemainingMs = revRemMs;
       m.xiPrepEndsAt = null;
       m.turnEndsAt = null;
+      m.revealEndsAt = null;
       pausedRemainingByMatch[m.matchId] = remMs;
       if (state.activeMatches?.[m.matchId]) {
         state.activeMatches[m.matchId] = this.toPublicMatch(m);
@@ -284,23 +292,27 @@ export class TournamentMatchRunner {
     return pausedRemainingByMatch;
   }
 
-  public resume(): Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null }> {
+  public resume(): Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null; revealEndsAt: number | null }> {
     const now = Date.now();
-    const deadlines: Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null }> = {};
+    const deadlines: Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null; revealEndsAt: number | null }> = {};
     const state = this.callbacks.getState();
 
     for (const m of this.matches.values()) {
       if (m.turnState === 'COMPLETED') continue;
       const remMs = Math.max(1000, m.pausedRemainingMs ?? this.getDefaultDurationMs(m.turnState));
+      const revRemMs = m.pausedRevealRemainingMs && m.pausedRevealRemainingMs > 0 ? m.pausedRevealRemainingMs : null;
       m.pausedRemainingMs = null;
+      m.pausedRevealRemainingMs = null;
       if (m.turnState === 'XI_PREP') {
         m.xiPrepEndsAt = now + remMs;
         m.turnEndsAt = null;
+        m.revealEndsAt = null;
       } else {
         m.xiPrepEndsAt = null;
         m.turnEndsAt = now + remMs;
+        m.revealEndsAt = revRemMs ? now + revRemMs : null;
       }
-      deadlines[m.matchId] = { turnEndsAt: m.turnEndsAt, xiPrepEndsAt: m.xiPrepEndsAt };
+      deadlines[m.matchId] = { turnEndsAt: m.turnEndsAt, xiPrepEndsAt: m.xiPrepEndsAt, revealEndsAt: m.revealEndsAt };
       if (state.activeMatches?.[m.matchId]) {
         state.activeMatches[m.matchId] = this.toPublicMatch(m);
       }
@@ -676,7 +688,9 @@ export class TournamentMatchRunner {
       isPlayoff: fx.round !== 'LEAGUE',
       xiPrepEndsAt: now + prepMs,
       turnEndsAt: null,
+      revealEndsAt: null,
       pausedRemainingMs: null,
+      pausedRevealRemainingMs: null,
       submittedXIs: {},
       battingLock: null,
       bowlingLock: null,
@@ -740,7 +754,9 @@ export class TournamentMatchRunner {
     m.turnId = 1;
     m.turnState = 'OVER_LOCK';
     m.xiPrepEndsAt = null;
+    m.revealEndsAt = null;
     m.pausedRemainingMs = null;
+    m.pausedRevealRemainingMs = null;
     m.battingLock = null;
     m.bowlingLock = null;
     m.turnEndsAt = emitBroadcast ? Date.now() + this.getDefaultDurationMs('OVER_LOCK') : null;
@@ -896,10 +912,15 @@ export class TournamentMatchRunner {
     m.turnId = nextTurnId;
 
     const now = Date.now();
+    const perBallMs = Math.max(0, this.timing.perBallRevealMs ?? 0);
+    const revealMs = isCompleted ? 0 : wireBalls.length * perBallMs;
+    m.revealEndsAt = !isCompleted && revealMs > 0 ? now + revealMs : null;
+    const turnStart = m.revealEndsAt ?? now;
     m.turnEndsAt = isCompleted
       ? null
-      : now + this.getDefaultDurationMs(m.turnState);
+      : turnStart + this.getDefaultDurationMs(m.turnState);
     m.pausedRemainingMs = null;
+    m.pausedRevealRemainingMs = null;
 
     const inningsDelta: MatchInningsDelta = {
       inningsKey,
@@ -938,6 +959,7 @@ export class TournamentMatchRunner {
       turnState: m.turnState,
       phase: sim.phase,
       turnEndsAt: m.turnEndsAt,
+      revealEndsAt: m.revealEndsAt,
       battingLocked: false,
       bowlingLocked: false,
       inningsDelta,
@@ -950,7 +972,8 @@ export class TournamentMatchRunner {
       this.completeMatch(m, false);
     } else {
       this.callbacks.persistImmediate('match_over');
-      this.scheduleMatchTimer(m);
+      const totalWaitMs = m.turnEndsAt ? Math.max(10, m.turnEndsAt - Date.now()) : undefined;
+      this.scheduleMatchTimer(m, totalWaitMs);
     }
   }
 
@@ -1129,6 +1152,7 @@ export class TournamentMatchRunner {
       bowlingFirstCode: sim ? sim.bowlingFirstCode : null,
       xiPrepEndsAt: m.xiPrepEndsAt,
       turnEndsAt: m.turnEndsAt,
+      revealEndsAt: m.revealEndsAt,
       pausedRemainingMs: m.pausedRemainingMs,
       xiSubmitted: {
         teamA: Boolean(m.submittedXIs[m.teamACode]),

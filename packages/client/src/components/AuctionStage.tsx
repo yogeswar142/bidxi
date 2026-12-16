@@ -35,6 +35,7 @@ import {
   IconGloves,
   IconHistory,
   IconHome,
+  IconList,
   IconMail,
   IconNext,
   IconNextSet,
@@ -76,6 +77,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
 }) => {
   const [mobileDrawer, setMobileDrawer] = useState<'NONE' | 'FEED' | 'WAR_ROOM'>('NONE');
   const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [showUpcomingModal, setShowUpcomingModal] = useState(false);
+  const [upcomingSetFilter, setUpcomingSetFilter] = useState<string>('ALL');
   const [selectedRankTeam, setSelectedRankTeam] = useState<string | null>(null);
   const [hostTimerNotice, setHostTimerNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -484,9 +487,15 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     if (!isMultiplayer) {
       return { requiredSkipVotes: 1, currentSkipCount: 0, isSoloOrUncontested: true };
     }
-    const activeClaimed = Object.values(roomState?.participants || {}).filter(
-      (p) => p.teamCode && p.role !== 'SPECTATOR'
+    const maxSquadLimit = Math.max(
+      roomState?.config?.minSquadSize ?? 18,
+      roomState?.config?.maxSquadSize ?? 25
     );
+    const activeClaimed = Object.values(roomState?.participants || {}).filter((p) => {
+      if (!p.teamCode || p.role === 'SPECTATOR') return false;
+      const rosterCount = roomState?.teamRosters?.[p.teamCode]?.players?.length ?? 0;
+      return rosterCount < maxSquadLimit;
+    });
     const voterPool = activeClaimed.length > 0
       ? activeClaimed
       : Object.values(roomState?.participants || {}).filter((p) => p.connected && p.role !== 'SPECTATOR');
@@ -553,6 +562,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     audioManager.playClickSound();
 
     if (isMultiplayer) {
+      if (isSquadFull && !isMyBid) return;
       // Only genuinely solo/uncontested bidder may force-hammer via bid bar; otherwise use democratic vote/pass
       if (isSoloOrUncontested && (isMyBid || isHost)) {
         roomClient?.forceSkipLot();
@@ -645,6 +655,52 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
         isOverseasFull));
   const canAffordBidAmount = (targetLakhs: number) =>
     !isMultiplayer ? targetLakhs <= soloPurseLakhs : targetLakhs <= maxAllowedBidInfo.maxAllowedBidLakhs;
+
+  const playersById = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
+
+  const upcomingPlayersList = useMemo(() => {
+    if (isMultiplayer) {
+      const ids = roomState?.upcomingPlayerIds || [];
+      return ids
+        .map((id, idx) => {
+          const player = playersById.get(id);
+          if (!player) return null;
+          return {
+            lotNumber: lotNumber + idx + 1,
+            player,
+          };
+        })
+        .filter((entry): entry is { lotNumber: number; player: Player } => Boolean(entry));
+    }
+    return practiceLots.slice(soloIndex + 1).map((player, idx) => ({
+      lotNumber: soloIndex + 2 + idx,
+      player,
+    }));
+  }, [isMultiplayer, roomState?.upcomingPlayerIds, playersById, lotNumber, practiceLots, soloIndex]);
+
+  const upcomingFilterSets = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const order: string[] = [];
+    for (const item of upcomingPlayersList) {
+      const code = item.player.auctionSet || 'UBOWL';
+      if (!counts[code]) order.push(code);
+      counts[code] = (counts[code] || 0) + 1;
+    }
+    return order.map((code) => ({
+      code,
+      name: AUCTION_SET_MAP[code]?.name || code,
+      count: counts[code],
+    }));
+  }, [upcomingPlayersList]);
+
+  useEffect(() => {
+    if (!showUpcomingModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowUpcomingModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showUpcomingModal]);
 
   if (!currentPlayer) {
     return <div className={styles.stageContainer}>No players found in auction pool.</div>;
@@ -1196,7 +1252,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
             )}
           </div>
 
-          {/* Host-Only Multiplayer Control Bar */}
+          {/* Host-Only Multiplayer Control Bar + Upcoming Players Menu */}
           {isMultiplayer && isHost && !isAuctionCompleted && (
             <div className={styles.cycleRow} role="toolbar" aria-label="Host auction controls">
               <button
@@ -1229,6 +1285,41 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               >
                 <IconReset size={13} />
                 <span>RESET</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${styles.cycleBtnCyan}`}
+                onClick={() => {
+                  setUpcomingSetFilter('ALL');
+                  setShowUpcomingModal(true);
+                }}
+                title="View upcoming players in order"
+                aria-label="View upcoming players"
+              >
+                <IconList size={14} />
+                <span>QUEUE</span>
+              </button>
+            </div>
+          )}
+
+          {/* Non-Host Multiplayer Upcoming Players Bar */}
+          {isMultiplayer && !isHost && !isAuctionCompleted && (
+            <div className={styles.cycleRow} role="toolbar" aria-label="Upcoming lot viewer">
+              <span className={`${styles.cycleLotReadout} tabular-nums`}>
+                LOT #{lotNumber}
+              </span>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${styles.cycleBtnCyan}`}
+                onClick={() => {
+                  setUpcomingSetFilter('ALL');
+                  setShowUpcomingModal(true);
+                }}
+                title="View upcoming players in order"
+                aria-label="View upcoming players"
+              >
+                <IconList size={14} />
+                <span className="tabular-nums">UPCOMING ({upcomingPlayersList.length})</span>
               </button>
             </div>
           )}
@@ -1283,6 +1374,18 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               >
                 <IconReset size={13} />
                 <span>RESET</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.cycleBtn} ${styles.cycleBtnCyan}`}
+                onClick={() => {
+                  setUpcomingSetFilter('ALL');
+                  setShowUpcomingModal(true);
+                }}
+                title="View upcoming players in order"
+                aria-label="View upcoming players"
+              >
+                <IconList size={14} />
               </button>
             </div>
           )}
@@ -1382,7 +1485,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               <button
                 type="button"
                 className={`${styles.skipLotBtn} ${
-                  hasVotedSkip ? styles.skipLotBtnVoted : ''
+                  hasVotedSkip || (isMultiplayer && isSquadFull && !isMyBid) ? styles.skipLotBtnVoted : ''
                 } ${isMyBid && !isSoloOrUncontested ? styles.skipLotBtnDisabled : ''}`}
                 onClick={handleSkipClick}
                 disabled={
@@ -1390,12 +1493,15 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                   isUnsold ||
                   Boolean(roomState?.isPaused) ||
                   isSpectator ||
+                  (isMultiplayer && isSquadFull && !isMyBid) ||
                   (isMultiplayer && !myTeamCode && !isHost) ||
                   (isMultiplayer && isMyBid && !isSoloOrUncontested)
                 }
                 title={
                   isSpectator
                     ? 'Spectators cannot vote to skip'
+                    : isMultiplayer && isSquadFull && !isMyBid
+                    ? 'Squad is full — your team is auto-skipped on remaining lots'
                     : isMyBid && isSoloOrUncontested
                     ? 'Instant hammer down! Win this lot immediately.'
                     : isMyBid
@@ -1412,7 +1518,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                     <IconGavel size={16} />
                   ) : isMyBid ? (
                     <IconCrown size={16} />
-                  ) : hasVotedSkip ? (
+                  ) : hasVotedSkip || (isMultiplayer && isSquadFull) ? (
                     <IconCheck size={16} />
                   ) : (
                     <IconSkip size={16} />
@@ -1424,6 +1530,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                       ? isSoloOrUncontested
                         ? 'HAMMER (WIN NOW)'
                         : 'HOLDING BID'
+                      : isSquadFull
+                      ? 'AUTO-SKIP (FULL)'
                       : hasVotedSkip
                       ? `SKIPPED (${currentSkipCount}/${requiredSkipVotes})`
                       : highestBidderTeam
@@ -1464,6 +1572,110 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
             </div>
             <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
               {mobileDrawer === 'FEED' ? renderBidHistory() : renderTeamHUD()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upcoming Players Display Box Modal */}
+      {showUpcomingModal && (
+        <div className={styles.modalOverlay} onClick={() => setShowUpcomingModal(false)}>
+          <div
+            className={styles.upcomingModalCard}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Upcoming Players Queue"
+          >
+            <div className={styles.upcomingHeader}>
+              <div>
+                <h3 className={styles.upcomingTitle}>UPCOMING PLAYERS</h3>
+                <div className={styles.upcomingSubLine}>
+                  <span className="tabular-nums">{upcomingPlayersList.length} remaining in auction pool</span>
+                  {roomState?.queuedNextSet && (
+                    <span className={styles.upcomingQueuedTag}>
+                      QUEUED NEXT SET: {roomState.queuedNextSet}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.upcomingCloseBtn}
+                onClick={() => setShowUpcomingModal(false)}
+                aria-label="Close upcoming players"
+              >
+                <IconClose size={16} />
+              </button>
+            </div>
+
+            {upcomingFilterSets.length > 0 && (
+              <div className={styles.upcomingFilterBar} role="tablist" aria-label="Filter upcoming set">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={upcomingSetFilter === 'ALL'}
+                  className={`${styles.upcomingFilterChip} ${
+                    upcomingSetFilter === 'ALL' ? styles.upcomingFilterChipActive : ''
+                  }`}
+                  onClick={() => setUpcomingSetFilter('ALL')}
+                >
+                  ALL ({upcomingPlayersList.length})
+                </button>
+                {upcomingFilterSets.map((s) => (
+                  <button
+                    key={s.code}
+                    type="button"
+                    role="tab"
+                    aria-selected={upcomingSetFilter === s.code}
+                    className={`${styles.upcomingFilterChip} ${
+                      upcomingSetFilter === s.code ? styles.upcomingFilterChipActive : ''
+                    }`}
+                    onClick={() => setUpcomingSetFilter(s.code)}
+                  >
+                    {s.code} ({s.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className={styles.upcomingList}>
+              {(() => {
+                const filtered = upcomingSetFilter === 'ALL'
+                  ? upcomingPlayersList
+                  : upcomingPlayersList.filter(
+                      (item) => (item.player.auctionSet || 'UBOWL') === upcomingSetFilter
+                    );
+                if (filtered.length === 0) {
+                  return (
+                    <div className={styles.emptyPanelState}>
+                      <div className={styles.emptyPanelTitle}>NO UPCOMING PLAYERS</div>
+                      <div className={styles.emptyPanelSub}>
+                        You are on the final lot in this view.
+                      </div>
+                    </div>
+                  );
+                }
+                return filtered.map(({ lotNumber: upLot, player }) => (
+                  <div key={`${upLot}-${player.id}`} className={styles.upcomingItemRow}>
+                    <div className={styles.upcomingItemLeft}>
+                      <span className={`${styles.upcomingOrderPill} tabular-nums`}>#{upLot}</span>
+                      <div className={styles.upcomingPlayerMeta}>
+                        <span className={styles.upcomingPlayerName}>{player.name}</span>
+                        <div className={styles.upcomingPlayerBadges}>
+                          <span className={styles.upcomingSetTag}>{player.auctionSet || 'UBOWL'}</span>
+                          <span>{player.subRole || player.role}</span>
+                          {player.isOverseas && <span className={styles.upcomingOsTag}>OS</span>}
+                          <span className="tabular-nums">OVR {player.auction.overallRating}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className={`${styles.upcomingPrice} tabular-nums`}>
+                      {formatPriceLakhs(player.auction.basePriceLakhs)}
+                    </span>
+                  </div>
+                ));
+              })()}
             </div>
           </div>
         </div>

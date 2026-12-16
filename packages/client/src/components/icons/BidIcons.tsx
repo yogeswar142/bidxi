@@ -344,3 +344,11 @@ export const IconLock: React.FC<IconProps> = ({ size = 15, className }) => (
     <path d="M8 11V7a4 4 0 0 1 8 0v4" />
   </svg>
 );
+
+export const IconList: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <line x1="4" y1="6" x2="20" y2="6" />
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <line x1="4" y1="18" x2="20" y2="18" />
+  </svg>
+);

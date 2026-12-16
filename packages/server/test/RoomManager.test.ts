@@ -1401,7 +1401,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       'h1',
       'XI-FST1',
       { startingPurseCr: 200, bidTimerSeconds: 15, minSquadSize: 11, maxSquadSize: 18, maxOverseas: 8 },
-      { celebrationDelayMs: 0, revealDelayMs: 0, xiPrepSeconds: 0.05, matchTurnSeconds: 0.05, nextBatterSeconds: 0.05 }
+      { celebrationDelayMs: 0, revealDelayMs: 0, xiPrepSeconds: 0.05, matchTurnSeconds: 0.05, nextBatterSeconds: 0.05, perBallRevealMs: 0 }
     );
     const cH = connectUser(fastTrnRoom, 'h1', 'FastHost');
     fastTrnRoom.handleMessage(makeSender('h1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
@@ -1452,5 +1452,84 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     for (let i = 1; i < seqs.length; i++) {
       assert.ok(seqs[i] > seqs[i - 1], 'Tournament events must preserve monotonic seq numbering');
     }
+  });
+
+  test('auto-skips teams that reached maxSquadSize, broadcasts upcomingPlayerIds, and offsets match turnEndsAt by revealEndsAt', async () => {
+    const keepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && (p.role === 'WICKET_KEEPER' || p.subRole === 'WK'));
+    const domesticNonWk = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role !== 'WICKET_KEEPER' && p.subRole !== 'WK');
+
+    // 1. Auto-skip full squads & upcomingPlayerIds
+    const skipRoom = manager.createRoom(
+      'u1',
+      'XI-AUTOSKIP',
+      { startingPurseCr: 100, minSquadSize: 2, maxSquadSize: 2, maxOverseas: 2, bidTimerSeconds: 15 },
+      { celebrationDelayMs: 0, revealDelayMs: 0 }
+    );
+    const c1 = connectUser(skipRoom, 'u1', 'User1');
+    const c2 = connectUser(skipRoom, 'u2', 'User2');
+    skipRoom.handleMessage(makeSender('u1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    skipRoom.handleMessage(makeSender('u2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    skipRoom.handleMessage(makeSender('u1'), { type: 'START_AUCTION' });
+
+    // Lot 1 includes upcomingPlayerIds for remaining 181 players
+    const lot1Started = c1.messages.find((m) => m.type === 'LOT_STARTED') as any;
+    assert.ok(lot1Started);
+    assert.equal(lot1Started.upcomingPlayerIds.length, CANONICAL_PLAYERS.length - 1);
+
+    // Fill CSK up to maxSquadSize = 2 while MI stays at 0
+    skipRoom.state.teamRosters.CSK.players = domesticNonWk.slice(0, 2).map((player) => ({
+      player,
+      priceLakhs: 20,
+    }));
+
+    // Full team CSK voting skip returns SQUAD_FULL error; non-full team MI voting skip immediately passes Lot 1 as UNSOLD!
+    skipRoom.handleMessage(makeSender('u1'), { type: 'VOTE_SKIP' });
+    assert.equal((lastError(c1) as any)?.code, 'SQUAD_FULL');
+
+    skipRoom.handleMessage(makeSender('u2'), { type: 'VOTE_SKIP' });
+    assert.equal(skipRoom.state.currentLot?.status, 'UNSOLD', 'MI skip alone should immediately finalize Lot 1 when CSK is full');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(skipRoom.state.currentLotIndex, 1, 'MI skip alone should advance past Lot 1 when CSK is full');
+    assert.equal(skipRoom.state.upcomingPlayerIds?.length, CANONICAL_PLAYERS.length - 2);
+
+    // 2. Stage 2 perBallRevealMs (1100ms) adds revealEndsAt before full turn timer
+    const revRoom = manager.createRoom(
+      'u1',
+      'XI-REVEAL',
+      { startingPurseCr: 200, minSquadSize: 11, maxSquadSize: 18, maxOverseas: 8, bidTimerSeconds: 15 },
+      { celebrationDelayMs: 0, revealDelayMs: 0, xiPrepSeconds: 60, matchTurnSeconds: 15, nextBatterSeconds: 10, perBallRevealMs: 1100 }
+    );
+    const rc1 = connectUser(revRoom, 'u1', 'User1');
+    connectUser(revRoom, 'u2', 'User2');
+    revRoom.handleMessage(makeSender('u1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    revRoom.handleMessage(makeSender('u2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    revRoom.handleMessage(makeSender('u1'), { type: 'START_AUCTION' });
+
+    const xiA = [keepers[0], ...domesticNonWk.slice(0, 10)];
+    const xiB = [keepers[1], ...domesticNonWk.slice(10, 20)];
+    revRoom.state.teamRosters.CSK.players = xiA.map((player) => ({ player, priceLakhs: 20 }));
+    revRoom.state.teamRosters.MI.players = xiB.map((player) => ({ player, priceLakhs: 20 }));
+    revRoom.endAuction();
+    revRoom.handleMessage(makeSender('u1'), { type: 'START_TOURNAMENT' });
+
+    const fx = Object.values(revRoom.state.activeMatches || {})[0];
+    assert.ok(fx);
+    revRoom.handleMessage(makeSender('u1'), { type: 'SUBMIT_MATCH_XI', matchId: fx.matchId, turnId: 0, playerIds: xiA.map((p) => p.id) });
+    revRoom.handleMessage(makeSender('u2'), { type: 'SUBMIT_MATCH_XI', matchId: fx.matchId, turnId: 0, playerIds: xiB.map((p) => p.id) });
+
+    const active = revRoom.state.activeMatches![fx.matchId];
+    const batUid = active.battingFirstCode === 'CSK' ? 'u1' : 'u2';
+    const bowlUid = active.bowlingFirstCode === 'CSK' ? 'u1' : 'u2';
+    const bowlXi = active.bowlingFirstCode === 'CSK' ? xiA : xiB;
+
+    const beforeResolve = Date.now();
+    revRoom.handleMessage(makeSender(batUid), { type: 'SUBMIT_BATTING_TACTIC', matchId: fx.matchId, turnId: 1, tactic: 'Drive' });
+    revRoom.handleMessage(makeSender(bowlUid), { type: 'SUBMIT_BOWLING_PLAN', matchId: fx.matchId, turnId: 1, bowlerId: bowlXi[6].id, placement: 'Balanced' });
+
+    const overRes = rc1.messages.find((m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === fx.matchId) as any;
+    assert.ok(overRes);
+    assert.ok(typeof overRes.revealEndsAt === 'number' && overRes.revealEndsAt > beforeResolve + overRes.balls.length * 1000);
+    const expectedMinTurnMs = overRes.turnState === 'BATTER_LOCK' ? 9_500 : 14_500;
+    assert.ok(overRes.turnEndsAt - overRes.revealEndsAt >= expectedMinTurnMs, 'Next decision timer must not start until revealEndsAt');
   });
 });

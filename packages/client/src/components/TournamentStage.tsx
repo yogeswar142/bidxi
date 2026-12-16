@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styles from './TournamentStage.module.css';
 import {
+  BallEvent,
+  BattingTactic,
+  BowlingPlacement,
+  CANONICAL_PLAYER_BY_ID,
+  MatchInningsPublicState,
   MatchPublicState,
   Player,
   RoomState,
@@ -9,26 +14,83 @@ import {
   TOURNAMENT_XI_SIZE,
   buildOptimalLegalXI,
   isPlayerWicketKeeper,
+  toSimPlayer,
   validateMatchXI,
 } from '@ipl-mock-auction/shared';
 import { AuthenticatedUser } from '../discord/sdk';
 import { RoomClient } from '../ws/roomClient';
 import {
   IconAlert,
+  IconBat,
   IconBolt,
   IconCheck,
   IconChevronDown,
   IconChevronUp,
   IconClock,
   IconClose,
+  IconFlame,
   IconGloves,
   IconHome,
   IconLock,
   IconPause,
   IconPlane,
   IconPlay,
+  IconShield,
+  IconTarget,
   IconTrophy,
 } from './icons/BidIcons';
+
+const REVEAL_MS_PER_BALL = 1100;
+
+const BATTING_TACTICS: Array<{ id: BattingTactic; label: string; hint: string }> = [
+  { id: 'Drive', label: 'DRIVE', hint: 'Clean timing · Singles & fours' },
+  { id: 'Loft', label: 'LOFT', hint: 'Calculated aerial · Four/six push' },
+  { id: 'Slog', label: 'SLOG', hint: 'Max power · High boundary & risk' },
+  { id: 'Defend', label: 'DEFEND', hint: 'Guard wicket · Safe strike rotation' },
+];
+
+const BOWLING_PLANS: Array<{ id: BowlingPlacement; label: string; hint: string }> = [
+  { id: 'Attacking', label: 'ATTACK', hint: 'Aggressive rings · Hunt wickets' },
+  { id: 'Balanced', label: 'BALANCED', hint: 'Standard spread · Control & strike' },
+  { id: 'Defending', label: 'CONTAIN', hint: 'Deep fence · Save boundaries' },
+];
+
+function formatOversText(legalBalls: number): string {
+  const ov = Math.floor(legalBalls / 6);
+  const rem = legalBalls % 6;
+  return `${ov}.${rem}`;
+}
+
+function formatBallChip(b: BallEvent): { label: string; tone: 'dot' | 'run' | 'four' | 'six' | 'wicket' | 'extra' } {
+  if (b.isWicket) return { label: 'W', tone: 'wicket' };
+  if (b.extraType === 'WIDE') return { label: b.runsTotal > 1 ? `${b.runsTotal}Wd` : 'Wd', tone: 'extra' };
+  if (b.extraType === 'NO_BALL') return { label: b.runsTotal > 1 ? `${b.runsTotal}Nb` : 'Nb', tone: 'extra' };
+  if (b.extraType === 'BYE') return { label: `${b.runsTotal}B`, tone: 'extra' };
+  if (b.extraType === 'LEG_BYE') return { label: `${b.runsTotal}Lb`, tone: 'extra' };
+  if (b.isSix) return { label: '6', tone: 'six' };
+  if (b.isBoundary) return { label: '4', tone: 'four' };
+  if (b.runsTotal === 0) return { label: '0', tone: 'dot' };
+  return { label: String(b.runsTotal), tone: 'run' };
+}
+
+function resolveAuthoritativeInnings(m: MatchPublicState): MatchInningsPublicState | null {
+  if (m.phase === 'SUPER_OVER_SECOND') return m.superOver2 ?? m.superOver1 ?? m.innings2 ?? m.innings1;
+  if (m.phase === 'SUPER_OVER_FIRST' || m.phase === 'SUPER_OVER_PREP') return m.superOver1 ?? m.innings2 ?? m.innings1;
+  if (m.phase === 'SECOND_INNINGS' || m.phase === 'INNINGS_BREAK') return m.innings2 ?? m.innings1;
+  if (m.phase === 'COMPLETED') return m.superOver2 ?? m.superOver1 ?? m.innings2 ?? m.innings1;
+  return m.innings1;
+}
+
+function resolveRevealTargetInnings(m: MatchPublicState, balls: BallEvent[]): MatchInningsPublicState | null {
+  const first = balls[0];
+  if (first) {
+    if (first.isSuperOver) {
+      return first.innings === 1 ? m.superOver1 : m.superOver2;
+    }
+    return first.innings === 1 ? m.innings1 : m.innings2;
+  }
+  return resolveAuthoritativeInnings(m);
+}
 
 interface TournamentStageProps {
   user: AuthenticatedUser | null;
@@ -149,15 +211,35 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     [mySquadPlayers]
   );
 
+  const allRosterPlayerById = useMemo(() => {
+    const map = new Map<string, Player>();
+    for (const roster of Object.values(roomState.teamRosters || {})) {
+      for (const entry of roster.players || []) {
+        map.set(entry.player.id, entry.player);
+      }
+    }
+    return map;
+  }, [roomState.teamRosters]);
+
+  const resolveMatchPlayer = (id: string | null | undefined): Player | null => {
+    if (!id) return null;
+    return allRosterPlayerById.get(id) ?? CANONICAL_PLAYER_BY_ID.get(id) ?? null;
+  };
+
   const draftKey =
     selectedMatch && myTeamCode && isCaptainInSelectedMatch
       ? getDraftStorageKey(roomState.roomCode, selectedMatch.matchId, myTeamCode)
       : null;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedTactic, setSelectedTactic] = useState<BattingTactic>('Drive');
+  const [selectedPlacement, setSelectedPlacement] = useState<BowlingPlacement>('Balanced');
+  const [selectedBowlerId, setSelectedBowlerId] = useState<string>('');
+  const [selectedNextBatterId, setSelectedNextBatterId] = useState<string>('');
   const [submittingTurnKey, setSubmittingTurnKey] = useState<string | null>(null);
   const [submitFailureNotice, setSubmitFailureNotice] = useState<string | null>(null);
   const lastLoadedDraftKeyRef = useRef<string | null>(null);
+  const lastSeenTurnKeyRef = useRef<string | null>(null);
 
   // Hydrate unsubmitted draft on mount / match switch / same-device refresh
   useEffect(() => {
@@ -198,17 +280,21 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   useEffect(() => {
     if (!wsConnected && submittingTurnKey) {
       setSubmittingTurnKey(null);
-      setSubmitFailureNotice('Connection lost before the server confirmed your XI. Check your lineup and lock again when reconnected.');
+      setSubmitFailureNotice('Connection lost before the server confirmed your lock. Try again once reconnected.');
     }
   }, [wsConnected, submittingTurnKey]);
 
-  // Surface server XI rejection cleanly and unlock controls
+  // Surface server XI / tactical rejection cleanly and unlock controls
   useEffect(() => {
     if (!serverError) return;
     if (
       submittingTurnKey ||
       serverError.code === 'INVALID_MATCH_XI' ||
       serverError.code === 'NOT_MATCH_CAPTAIN' ||
+      serverError.code === 'NOT_BATTING_CAPTAIN' ||
+      serverError.code === 'NOT_BOWLING_CAPTAIN' ||
+      serverError.code === 'INVALID_BOWLER' ||
+      serverError.code === 'INVALID_BATTER' ||
       serverError.code === 'NOT_IN_ROOM'
     ) {
       setSubmittingTurnKey(null);
@@ -216,35 +302,107 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     }
   }, [serverError, submittingTurnKey]);
 
-  // Clock-synced countdown tick (driven by server timestamps + clockOffsetMs)
-  const [secondsLeft, setSecondsLeft] = useState<number>(0);
+  // Clock-synced server timestamp tick (150ms for smooth ball-by-ball over playback & timers)
+  const [serverNowMs, setServerNowMs] = useState<number>(() =>
+    roomClient ? roomClient.getServerNow() : Date.now()
+  );
   useEffect(() => {
-    const computeRemaining = () => {
-      if (!selectedMatch) {
-        setSecondsLeft(0);
-        return;
-      }
-      if (roomState.isPaused) {
-        const rem = selectedMatch.pausedRemainingMs ?? 0;
-        setSecondsLeft(Math.max(0, Math.ceil(rem / 1000)));
-        return;
-      }
-      const deadline =
-        selectedMatch.turnState === 'XI_PREP'
-          ? selectedMatch.xiPrepEndsAt
-          : selectedMatch.turnEndsAt;
-      if (!deadline) {
-        setSecondsLeft(0);
-        return;
-      }
-      const serverNow = roomClient ? roomClient.getServerNow() : Date.now();
-      setSecondsLeft(Math.max(0, Math.ceil((deadline - serverNow) / 1000)));
+    const syncTick = () => {
+      setServerNowMs(roomClient ? roomClient.getServerNow() : Date.now());
     };
-
-    computeRemaining();
-    const interval = setInterval(computeRemaining, 200);
+    syncTick();
+    const interval = setInterval(syncTick, 150);
     return () => clearInterval(interval);
-  }, [selectedMatch, roomState.isPaused, roomClient]);
+  }, [roomClient]);
+
+  const activeInnings = useMemo(
+    () => (selectedMatch ? resolveAuthoritativeInnings(selectedMatch) : null),
+    [selectedMatch]
+  );
+
+  const isRevealingOver = Boolean(
+    selectedMatch &&
+      !roomState.isPaused &&
+      selectedMatch.phase !== 'XI_PREP' &&
+      selectedMatch.revealEndsAt &&
+      serverNowMs < selectedMatch.revealEndsAt &&
+      selectedMatch.recentBalls.length > 0
+  );
+
+  const revealSecondsLeft = useMemo(() => {
+    if (!isRevealingOver || !selectedMatch?.revealEndsAt) return 0;
+    return Math.max(1, Math.ceil((selectedMatch.revealEndsAt - serverNowMs) / 1000));
+  }, [isRevealingOver, selectedMatch?.revealEndsAt, serverNowMs]);
+
+  const secondsLeft = useMemo(() => {
+    if (!selectedMatch) return 0;
+    if (roomState.isPaused) {
+      return Math.max(0, Math.ceil((selectedMatch.pausedRemainingMs ?? 0) / 1000));
+    }
+    if (isRevealingOver) {
+      return revealSecondsLeft;
+    }
+    const deadline =
+      selectedMatch.turnState === 'XI_PREP'
+        ? selectedMatch.xiPrepEndsAt
+        : selectedMatch.turnEndsAt;
+    if (!deadline) return 0;
+    return Math.max(0, Math.ceil((deadline - serverNowMs) / 1000));
+  }, [selectedMatch, roomState.isPaused, isRevealingOver, revealSecondsLeft, serverNowMs]);
+
+  // Eligible bowlers for the live bowling team (mirrors shared getEligibleBowlers)
+  const eligibleBowlers = useMemo(() => {
+    if (!selectedMatch || !activeInnings || selectedMatch.phase === 'XI_PREP') return [];
+    const xiIds = selectedMatch.submittedXIs?.[activeInnings.bowlingTeamCode] || [];
+    const maxBalls = activeInnings.maxBowlerOvers * 6;
+    const xiPlayers = xiIds
+      .map((id) => resolveMatchPlayer(id))
+      .filter((p): p is Player => Boolean(p));
+
+    const credible = xiPlayers.filter((p) => {
+      const sim = toSimPlayer(p);
+      if (!sim.attrs.canBowl) return false;
+      const stats = activeInnings.bowlers?.[p.id];
+      return !stats || stats.legalBalls < maxBalls;
+    });
+    if (credible.length > 0) return credible;
+
+    return xiPlayers.filter((p) => {
+      const stats = activeInnings.bowlers?.[p.id];
+      return !stats || stats.legalBalls < maxBalls;
+    });
+  }, [selectedMatch, activeInnings, allRosterPlayerById]);
+
+  const currentTurnKey = selectedMatch ? `${selectedMatch.matchId}:${selectedMatch.turnId}` : null;
+
+  // Reset turn defaults and pending notice cleanly on turn rollover
+  useEffect(() => {
+    if (!selectedMatch || !currentTurnKey) return;
+    if (lastSeenTurnKeyRef.current !== currentTurnKey) {
+      lastSeenTurnKeyRef.current = currentTurnKey;
+      setSubmittingTurnKey(null);
+      setSubmitFailureNotice(null);
+      setSelectedTactic('Drive');
+      setSelectedPlacement('Balanced');
+      if (activeInnings) {
+        const preferredBowler =
+          eligibleBowlers.find((b) => b.id !== activeInnings.lastOverBowlerId) ??
+          eligibleBowlers[0];
+        setSelectedBowlerId(preferredBowler?.id ?? '');
+        setSelectedNextBatterId(activeInnings.unusedBatterIds?.[0] ?? '');
+      }
+    }
+  }, [selectedMatch, currentTurnKey, activeInnings, eligibleBowlers]);
+
+  // Clear pending submission marker once server confirms batting/bowling lock
+  useEffect(() => {
+    if (!selectedMatch || !submittingTurnKey || !activeInnings) return;
+    const isBatCap = Boolean(myTeamCode && myTeamCode === activeInnings.battingTeamCode);
+    const isBowlCap = Boolean(myTeamCode && myTeamCode === activeInnings.bowlingTeamCode);
+    if ((isBatCap && selectedMatch.battingLocked) || (isBowlCap && selectedMatch.bowlingLocked)) {
+      setSubmittingTurnKey(null);
+    }
+  }, [selectedMatch, submittingTurnKey, activeInnings, myTeamCode]);
 
   // Shared server XI validation check
   const xiValidation = useMemo(
@@ -252,7 +410,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     [selectedIds, mySquadPlayers]
   );
 
-  const currentTurnKey = selectedMatch ? `${selectedMatch.matchId}:${selectedMatch.turnId}` : null;
   const isSubmittingCurrentTurn = Boolean(
     currentTurnKey && submittingTurnKey === currentTurnKey && !isMyXiServerLocked
   );
@@ -312,6 +469,67 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     onClearServerError?.();
     setSubmittingTurnKey(currentTurnKey);
     roomClient.submitMatchXI(selectedMatch.matchId, selectedMatch.turnId, selectedIds);
+  };
+
+  const handleSubmitBatting = (needsLastBallBatter: boolean) => {
+    if (!selectedMatch || !roomClient || !currentTurnKey || !activeInnings) return;
+    if (selectedMatch.battingLocked || roomState.isPaused || isRevealingOver) return;
+    if (needsLastBallBatter && !activeInnings.unusedBatterIds.includes(selectedNextBatterId)) {
+      setSubmitFailureNotice('Select the next batter before locking your over tactic.');
+      return;
+    }
+    if (!wsConnected || !roomClient.isConnected()) {
+      setSubmitFailureNotice('Offline — wait for reconnect before locking your tactic.');
+      return;
+    }
+    setSubmitFailureNotice(null);
+    onClearServerError?.();
+    setSubmittingTurnKey(currentTurnKey);
+    roomClient.submitBattingTactic(
+      selectedMatch.matchId,
+      selectedMatch.turnId,
+      selectedTactic,
+      needsLastBallBatter ? selectedNextBatterId : undefined
+    );
+  };
+
+  const handleSubmitBowling = () => {
+    if (!selectedMatch || !roomClient || !currentTurnKey) return;
+    if (selectedMatch.bowlingLocked || roomState.isPaused || isRevealingOver) return;
+    if (!selectedBowlerId) {
+      setSubmitFailureNotice('Select a bowler before locking your bowling plan.');
+      return;
+    }
+    if (!wsConnected || !roomClient.isConnected()) {
+      setSubmitFailureNotice('Offline — wait for reconnect before locking your bowling plan.');
+      return;
+    }
+    setSubmitFailureNotice(null);
+    onClearServerError?.();
+    setSubmittingTurnKey(currentTurnKey);
+    roomClient.submitBowlingPlan(
+      selectedMatch.matchId,
+      selectedMatch.turnId,
+      selectedBowlerId,
+      selectedPlacement
+    );
+  };
+
+  const handleSubmitNextBatter = () => {
+    if (!selectedMatch || !roomClient || !currentTurnKey || !activeInnings) return;
+    if (roomState.isPaused || isRevealingOver) return;
+    if (!activeInnings.unusedBatterIds.includes(selectedNextBatterId)) {
+      setSubmitFailureNotice('Choose an unused batter to continue.');
+      return;
+    }
+    if (!wsConnected || !roomClient.isConnected()) {
+      setSubmitFailureNotice('Offline — wait for reconnect before sending the next batter.');
+      return;
+    }
+    setSubmitFailureNotice(null);
+    onClearServerError?.();
+    setSubmittingTurnKey(currentTurnKey);
+    roomClient.submitNextBatter(selectedMatch.matchId, selectedMatch.turnId, selectedNextBatterId);
   };
 
   // Completed tournament state fallback (full results built in Stage 3)
@@ -380,7 +598,13 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         <div className={styles.topControls}>
           <div
             className={`${styles.timerPill} tabular-nums ${
-              roomState.isPaused ? styles.timerPillPaused : isUrgent ? styles.timerPillUrgent : ''
+              roomState.isPaused
+                ? styles.timerPillPaused
+                : isRevealingOver
+                ? styles.timerPillReveal
+                : isUrgent
+                ? styles.timerPillUrgent
+                : ''
             }`}
             aria-label="Turn countdown timer"
           >
@@ -388,6 +612,8 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
             <span>
               {roomState.isPaused
                 ? `PAUSED (${String(secondsLeft).padStart(2, '0')}s)`
+                : isRevealingOver
+                ? `BALLS ${String(secondsLeft).padStart(2, '0')}s`
                 : `${String(secondsLeft).padStart(2, '0')}s`}
             </span>
           </div>
@@ -691,28 +917,541 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
           </div>
         )
       ) : (
-        /* Match Started / Stage 2 Handoff Preview */
-        <div className={styles.scrollBody}>
-          <div className={styles.infoCenterCard}>
-            <div className={styles.matchLabelRow}>
-              <span className={styles.roundTag}>XI LOCKED · MATCH LIVE</span>
+        /* Stage 2 Live Match Cockpit & Ball-by-Ball Reveal */
+        (() => {
+          const allBalls = selectedMatch.recentBalls || [];
+          const revealStartMs =
+            selectedMatch.revealEndsAt && allBalls.length > 0
+              ? selectedMatch.revealEndsAt - allBalls.length * REVEAL_MS_PER_BALL
+              : serverNowMs;
+          const revealedCount = isRevealingOver
+            ? Math.max(
+                1,
+                Math.min(allBalls.length, Math.floor((serverNowMs - revealStartMs) / REVEAL_MS_PER_BALL) + 1)
+              )
+            : allBalls.length;
+
+          const visibleBalls = allBalls.slice(0, revealedCount);
+          const latestBall = visibleBalls.length > 0 ? visibleBalls[visibleBalls.length - 1] : null;
+          const displayInnings = isRevealingOver
+            ? resolveRevealTargetInnings(selectedMatch, allBalls) ?? activeInnings
+            : activeInnings;
+
+          if (!displayInnings) {
+            return (
+              <div className={styles.scrollBody}>
+                <div className={styles.infoCenterCard}>
+                  <h3 className={styles.sectionTitle}>SYNCING LIVE INNINGS...</h3>
+                </div>
+              </div>
+            );
+          }
+
+          const dispRuns = isRevealingOver && latestBall ? latestBall.scoreAfter : displayInnings.runs;
+          const dispWickets = isRevealingOver && latestBall ? latestBall.wicketsAfter : displayInnings.wickets;
+          const dispLegalBalls = isRevealingOver && latestBall ? latestBall.legalBallsAfter : displayInnings.legalBalls;
+          const runRate =
+            dispLegalBalls > 0 ? ((dispRuns * 6) / dispLegalBalls).toFixed(2) : '0.00';
+
+          const targetRuns = displayInnings.target;
+          const ballsRemainingInInnings = Math.max(0, displayInnings.maxOvers * 6 - dispLegalBalls);
+          const runsNeeded = targetRuns !== null ? Math.max(0, targetRuns - dispRuns) : null;
+          const reqRunRate =
+            runsNeeded !== null && ballsRemainingInInnings > 0
+              ? ((runsNeeded * 6) / ballsRemainingInInnings).toFixed(2)
+              : null;
+
+          const strikerId = isRevealingOver && latestBall ? latestBall.strikerId : displayInnings.strikerId;
+          const nonStrikerId = isRevealingOver && latestBall ? latestBall.nonStrikerId : displayInnings.nonStrikerId;
+          const bowlerId = isRevealingOver && latestBall ? latestBall.bowlerId : displayInnings.activeBowlerId;
+
+          const strikerStats = strikerId ? displayInnings.batters?.[strikerId] : undefined;
+          const nonStrikerStats = nonStrikerId ? displayInnings.batters?.[nonStrikerId] : undefined;
+          const bowlerStats = bowlerId ? displayInnings.bowlers?.[bowlerId] : undefined;
+
+          const strikerPlayer = resolveMatchPlayer(strikerId);
+          const nonStrikerPlayer = resolveMatchPlayer(nonStrikerId);
+          const bowlerPlayer = resolveMatchPlayer(bowlerId);
+
+          const isBattingCaptain = Boolean(myTeamCode && myTeamCode === activeInnings?.battingTeamCode);
+          const isBowlingCaptain = Boolean(myTeamCode && myTeamCode === activeInnings?.bowlingTeamCode);
+          const needsLastBallBatter = Boolean(
+            selectedMatch.turnState === 'OVER_LOCK' &&
+              activeInnings &&
+              (activeInnings.strikerId === null || activeInnings.nonStrikerId === null) &&
+              activeInnings.unusedBatterIds.length > 0
+          );
+
+          const latestOverSummary =
+            selectedMatch.overSummaries.length > 0
+              ? selectedMatch.overSummaries[selectedMatch.overSummaries.length - 1]
+              : null;
+
+          const isDecisionSubmitting = Boolean(currentTurnKey && submittingTurnKey === currentTurnKey);
+
+          return (
+            <div className={styles.scrollBody}>
+              <div className={styles.cockpitStack}>
+                {/* Scoreboard Broadcast Banner */}
+                <section className={styles.scoreboardCard} aria-label="Live score">
+                  <div className={styles.scoreboardTopRow}>
+                    <div className={styles.scoreboardTeamBlock}>
+                      <div className={styles.matchLabelRow}>
+                        <span className={styles.inningsTag}>
+                          {displayInnings.isSuperOver
+                            ? `SUPER OVER ${displayInnings.inningsNumber}`
+                            : displayInnings.inningsNumber === 1
+                            ? '1ST INNINGS'
+                            : '2ND INNINGS · CHASE'}
+                        </span>
+                        <span className={styles.pitchPill}>
+                          {selectedMatch.pitch || 'BALANCED'} PITCH
+                        </span>
+                        {selectedMatch.dewSecondInnings && displayInnings.inningsNumber === 2 && (
+                          <span className={styles.dewPill}>DEW</span>
+                        )}
+                      </div>
+                      <div className={styles.scoreLine}>
+                        <span className={styles.scoreTeamCode}>{displayInnings.battingTeamCode}</span>
+                        <span className={`${styles.scoreMainDigits} tabular-nums`}>
+                          {dispRuns}/{dispWickets}
+                        </span>
+                        <span className={`${styles.scoreOvers} tabular-nums`}>
+                          ({formatOversText(dispLegalBalls)} / {displayInnings.maxOvers} ov)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={styles.ratesColumn}>
+                      <span className={`${styles.rateChip} tabular-nums`}>CRR {runRate}</span>
+                      {targetRuns !== null && (
+                        <span className={`${styles.targetChip} tabular-nums`}>
+                          NEED {runsNeeded} OFF {ballsRemainingInInnings}B
+                          {reqRunRate ? ` · RRR ${reqRunRate}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Active Crease & Bowler Mini Grid */}
+                  <div className={styles.creaseGrid}>
+                    <div className={styles.creasePlayerBox}>
+                      <span className={styles.creaseRoleLabel}>ON STRIKE *</span>
+                      <span className={styles.creaseName}>
+                        {strikerPlayer?.name || strikerStats?.name || 'Waiting Batter'}
+                      </span>
+                      <span className={`${styles.creaseFigures} tabular-nums`}>
+                        {strikerStats
+                          ? `${strikerStats.runs} (${strikerStats.balls}) · ${strikerStats.fours}x4 ${strikerStats.sixes}x6`
+                          : '0 (0)'}
+                      </span>
+                    </div>
+
+                    <div className={styles.creasePlayerBox}>
+                      <span className={styles.creaseRoleLabel}>NON-STRIKER</span>
+                      <span className={styles.creaseName}>
+                        {nonStrikerPlayer?.name || nonStrikerStats?.name || 'Waiting Batter'}
+                      </span>
+                      <span className={`${styles.creaseFigures} tabular-nums`}>
+                        {nonStrikerStats
+                          ? `${nonStrikerStats.runs} (${nonStrikerStats.balls}) · ${nonStrikerStats.fours}x4 ${nonStrikerStats.sixes}x6`
+                          : '0 (0)'}
+                      </span>
+                    </div>
+
+                    <div className={styles.creasePlayerBox}>
+                      <span className={styles.creaseRoleLabel}>BOWLING ({displayInnings.bowlingTeamCode})</span>
+                      <span className={styles.creaseName}>
+                        {bowlerPlayer?.name || bowlerStats?.name || 'Pick Bowler'}
+                      </span>
+                      <span className={`${styles.creaseFigures} tabular-nums`}>
+                        {bowlerStats
+                          ? `${formatOversText(bowlerStats.legalBalls)}-${bowlerStats.maidens}-${bowlerStats.runsConceded}-${bowlerStats.wickets}`
+                          : '0.0-0-0-0'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Ball-by-Ball Reveal Strip & Live Commentary */}
+                  <div className={styles.overFeedCard}>
+                    <div className={styles.overFeedHeader}>
+                      <span className={styles.overFeedLabel}>
+                        {isRevealingOver
+                          ? `LIVE BALL REVEAL (${revealedCount}/${allBalls.length})`
+                          : visibleBalls.length > 0
+                          ? `OVER ${visibleBalls[0].over} BALLS`
+                          : 'MATCH READY'}
+                      </span>
+                      {latestOverSummary && !isRevealingOver && (
+                        <span className={styles.overSummaryTag}>
+                          Ov {latestOverSummary.overNumber}: {latestOverSummary.runsInOver}r / {latestOverSummary.wicketsInOver}w
+                        </span>
+                      )}
+                    </div>
+
+                    {visibleBalls.length > 0 && (
+                      <div className={styles.ballChipsRow}>
+                        {visibleBalls.map((b, i) => {
+                          const chip = formatBallChip(b);
+                          return (
+                            <span
+                              key={`${b.seq}-${i}`}
+                              className={`${styles.ballChip} ${
+                                chip.tone === 'wicket'
+                                  ? styles.ballChipWicket
+                                  : chip.tone === 'six'
+                                  ? styles.ballChipSix
+                                  : chip.tone === 'four'
+                                  ? styles.ballChipFour
+                                  : chip.tone === 'extra'
+                                  ? styles.ballChipExtra
+                                  : styles.ballChipNormal
+                              } ${isRevealingOver && i === visibleBalls.length - 1 ? styles.ballChipLatest : ''}`}
+                            >
+                              {chip.label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className={styles.commentaryBox} aria-live="polite">
+                      {latestBall?.commentary ||
+                        (latestOverSummary?.summaryLine
+                          ? latestOverSummary.summaryLine
+                          : 'Both XIs locked — captains submit opening over tactics and bowler.')}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Turn Lock Status Strip */}
+                {selectedMatch.turnState === 'OVER_LOCK' && activeInnings && (
+                  <div className={styles.turnLockStrip}>
+                    <div
+                      className={`${styles.turnSidePill} ${
+                        selectedMatch.battingLocked ? styles.turnSidePillDone : ''
+                      }`}
+                    >
+                      {selectedMatch.battingLocked ? <IconCheck size={14} /> : <IconBat size={14} />}
+                      <span>
+                        {activeInnings.battingTeamCode} BAT:{' '}
+                        {selectedMatch.battingLocked ? 'LOCKED' : 'CHOOSING…'}
+                      </span>
+                    </div>
+                    <div
+                      className={`${styles.turnSidePill} ${
+                        selectedMatch.bowlingLocked ? styles.turnSidePillDone : ''
+                      }`}
+                    >
+                      {selectedMatch.bowlingLocked ? <IconCheck size={14} /> : <IconTarget size={14} />}
+                      <span>
+                        {activeInnings.bowlingTeamCode} BOWL:{' '}
+                        {selectedMatch.bowlingLocked ? 'LOCKED' : 'CHOOSING…'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {submitFailureNotice && (
+                  <div className={styles.statusBannerDanger} role="alert">
+                    <IconAlert size={16} />
+                    <span>{submitFailureNotice}</span>
+                  </div>
+                )}
+
+                {/* Decision Area */}
+                {isRevealingOver ? (
+                  <section className={styles.decisionPanel}>
+                    <div className={styles.waitStateRow}>
+                      <IconFlame size={18} />
+                      <div>
+                        <div className={styles.sectionTitle}>REVEALING OVER BALL BY BALL…</div>
+                        <p className={styles.sectionHint} style={{ margin: 0 }}>
+                          Next tactical decision unlocks in {revealSecondsLeft}s with full 15s/10s clock.
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                ) : selectedMatch.turnState === 'BATTER_LOCK' && activeInnings ? (
+                  <section className={styles.decisionPanel} aria-label="Next batter selection">
+                    {isBattingCaptain ? (
+                      <>
+                        <div className={styles.panelHeaderRow}>
+                          <h3 className={styles.sectionTitle}>
+                            <IconBat size={15} /> WICKET! SEND NEXT BATTER ({secondsLeft}s)
+                          </h3>
+                          <span className={styles.sectionHint}>
+                            {activeInnings.unusedBatterIds.length} unused in XI
+                          </span>
+                        </div>
+                        <div className={styles.pickListGrid}>
+                          {activeInnings.unusedBatterIds.map((pid) => {
+                            const p = resolveMatchPlayer(pid);
+                            const active = selectedNextBatterId === pid;
+                            return (
+                              <button
+                                key={pid}
+                                type="button"
+                                className={`${styles.pickCardBtn} ${active ? styles.pickCardBtnActive : ''}`}
+                                disabled={isDecisionSubmitting || roomState.isPaused}
+                                onClick={() => {
+                                  setSubmitFailureNotice(null);
+                                  setSelectedNextBatterId(pid);
+                                }}
+                              >
+                                <span className={styles.pickCardName}>{p?.name || pid}</span>
+                                <span className={`${styles.pickCardMeta} tabular-nums`}>
+                                  {p ? `${p.subRole || p.role} · BAT ${p.auction.battingRating} · OVR ${p.auction.overallRating}` : 'XI Batter'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          className={styles.lockCtaBtn}
+                          disabled={
+                            isDecisionSubmitting ||
+                            Boolean(roomState.isPaused) ||
+                            !wsConnected ||
+                            !selectedNextBatterId
+                          }
+                          onClick={handleSubmitNextBatter}
+                        >
+                          <IconLock size={16} />
+                          <span>{isDecisionSubmitting ? 'SENDING BATTER...' : 'SEND NEXT BATTER'}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <div className={styles.waitStateRow}>
+                        <IconClock size={18} />
+                        <div>
+                          <div className={styles.sectionTitle}>
+                            WAITING FOR {activeInnings.battingTeamCode} NEXT BATTER ({secondsLeft}s)
+                          </div>
+                          <p className={styles.sectionHint} style={{ margin: 0 }}>
+                            A wicket fell! Batting captain is choosing the next batter.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                ) : selectedMatch.turnState === 'OVER_LOCK' && activeInnings ? (
+                  <section className={styles.decisionPanel} aria-label="Over tactics cockpit">
+                    {isBattingCaptain ? (
+                      <>
+                        {selectedMatch.battingLocked ? (
+                          <div className={styles.lockedWaitBox}>
+                            <div className={styles.lockedBadge}>
+                              <IconCheck size={16} />
+                              <span>BATTING TACTIC LOCKED</span>
+                            </div>
+                            <p className={styles.sectionHint} style={{ margin: 0 }}>
+                              {selectedMatch.bowlingLocked
+                                ? 'Both locked — resolving over…'
+                                : `Waiting for ${activeInnings.bowlingTeamCode} bowling plan (${secondsLeft}s)…`}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <div className={styles.panelHeaderRow}>
+                              <h3 className={styles.sectionTitle}>
+                                <IconBat size={15} /> CHOOSE OVER TACTIC ({activeInnings.battingTeamCode})
+                              </h3>
+                              <span className={styles.sectionHint}>{secondsLeft}s</span>
+                            </div>
+
+                            {needsLastBallBatter && (
+                              <div className={styles.subPickBox}>
+                                <div className={styles.subPickTitle}>
+                                  LAST-BALL WICKET · PICK NEW BATTER ALONGSIDE TACTIC:
+                                </div>
+                                <div className={styles.pickListGrid}>
+                                  {activeInnings.unusedBatterIds.map((pid) => {
+                                    const p = resolveMatchPlayer(pid);
+                                    const active = selectedNextBatterId === pid;
+                                    return (
+                                      <button
+                                        key={pid}
+                                        type="button"
+                                        className={`${styles.pickCardBtn} ${
+                                          active ? styles.pickCardBtnActive : ''
+                                        }`}
+                                        disabled={isDecisionSubmitting || roomState.isPaused}
+                                        onClick={() => setSelectedNextBatterId(pid)}
+                                      >
+                                        <span className={styles.pickCardName}>{p?.name || pid}</span>
+                                        <span className={`${styles.pickCardMeta} tabular-nums`}>
+                                          {p ? `BAT ${p.auction.battingRating}` : 'Batter'}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className={styles.tacticsGrid}>
+                              {BATTING_TACTICS.map((item) => {
+                                const active = selectedTactic === item.id;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    className={`${styles.tacticCardBtn} ${
+                                      active ? styles.tacticCardBtnActive : ''
+                                    }`}
+                                    disabled={isDecisionSubmitting || roomState.isPaused}
+                                    onClick={() => {
+                                      setSubmitFailureNotice(null);
+                                      setSelectedTactic(item.id);
+                                    }}
+                                  >
+                                    <span className={styles.tacticLabel}>{item.label}</span>
+                                    <span className={styles.tacticHint}>{item.hint}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              className={styles.lockCtaBtn}
+                              disabled={
+                                isDecisionSubmitting ||
+                                Boolean(roomState.isPaused) ||
+                                !wsConnected ||
+                                (needsLastBallBatter && !selectedNextBatterId)
+                              }
+                              onClick={() => handleSubmitBatting(needsLastBallBatter)}
+                            >
+                              <IconLock size={16} />
+                              <span>
+                                {isDecisionSubmitting
+                                  ? 'LOCKING TACTIC...'
+                                  : `LOCK ${selectedTactic.toUpperCase()}`}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </>
+                    ) : isBowlingCaptain ? (
+                      <>
+                        {selectedMatch.bowlingLocked ? (
+                          <div className={styles.lockedWaitBox}>
+                            <div className={styles.lockedBadge}>
+                              <IconCheck size={16} />
+                              <span>BOWLING PLAN LOCKED</span>
+                            </div>
+                            <p className={styles.sectionHint} style={{ margin: 0 }}>
+                              {selectedMatch.battingLocked
+                                ? 'Both locked — resolving over…'
+                                : `Waiting for ${activeInnings.battingTeamCode} batting tactic (${secondsLeft}s)…`}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <div className={styles.panelHeaderRow}>
+                              <h3 className={styles.sectionTitle}>
+                                <IconTarget size={15} /> SELECT BOWLER &amp; FIELD ({activeInnings.bowlingTeamCode})
+                              </h3>
+                              <span className={styles.sectionHint}>{secondsLeft}s</span>
+                            </div>
+
+                            <div className={styles.pickListGrid}>
+                              {eligibleBowlers.map((b) => {
+                                const stats = activeInnings.bowlers?.[b.id];
+                                const bowledOv = stats ? formatOversText(stats.legalBalls) : '0.0';
+                                const sim = toSimPlayer(b);
+                                const active = selectedBowlerId === b.id;
+                                const bowledLast = b.id === activeInnings.lastOverBowlerId;
+                                return (
+                                  <button
+                                    key={b.id}
+                                    type="button"
+                                    className={`${styles.pickCardBtn} ${
+                                      active ? styles.pickCardBtnActive : ''
+                                    }`}
+                                    disabled={isDecisionSubmitting || roomState.isPaused}
+                                    onClick={() => {
+                                      setSubmitFailureNotice(null);
+                                      setSelectedBowlerId(b.id);
+                                    }}
+                                  >
+                                    <span className={styles.pickCardName}>
+                                      {b.name} {bowledLast ? '(Last Ov)' : ''}
+                                    </span>
+                                    <span className={`${styles.pickCardMeta} tabular-nums`}>
+                                      {sim.attrs.bowlingKind} · {bowledOv}/{activeInnings.maxBowlerOvers} ov
+                                      {stats ? ` · ${stats.wickets}/${stats.runsConceded}` : ''}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className={styles.plansRow}>
+                              {BOWLING_PLANS.map((plan) => {
+                                const active = selectedPlacement === plan.id;
+                                return (
+                                  <button
+                                    key={plan.id}
+                                    type="button"
+                                    className={`${styles.tacticCardBtn} ${
+                                      active ? styles.tacticCardBtnActive : ''
+                                    }`}
+                                    disabled={isDecisionSubmitting || roomState.isPaused}
+                                    onClick={() => {
+                                      setSubmitFailureNotice(null);
+                                      setSelectedPlacement(plan.id);
+                                    }}
+                                  >
+                                    <span className={styles.tacticLabel}>{plan.label}</span>
+                                    <span className={styles.tacticHint}>{plan.hint}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              className={styles.lockCtaBtn}
+                              disabled={
+                                isDecisionSubmitting ||
+                                Boolean(roomState.isPaused) ||
+                                !wsConnected ||
+                                !selectedBowlerId
+                              }
+                              onClick={handleSubmitBowling}
+                            >
+                              <IconLock size={16} />
+                              <span>
+                                {isDecisionSubmitting
+                                  ? 'LOCKING PLAN...'
+                                  : `LOCK BOWLER & ${selectedPlacement.toUpperCase()}`}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      /* Spectator view during live match */
+                      <div className={styles.waitStateRow}>
+                        <IconShield size={18} />
+                        <div>
+                          <div className={styles.sectionTitle}>SPECTATING LIVE OVER ({secondsLeft}s)</div>
+                          <p className={styles.sectionHint} style={{ margin: 0 }}>
+                            Captains lock their over tactic &amp; bowler privately on the server before each over reveals.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                ) : null}
+              </div>
             </div>
-            <h3 className={styles.matchTeamsHeading}>
-              {selectedMatch.battingFirstCode} BATTING FIRST · PITCH: {selectedMatch.pitch || 'BALANCED'}
-            </h3>
-            {selectedMatch.innings1 && (
-              <p className={styles.sectionHint} style={{ margin: 0, color: 'var(--text-primary)' }}>
-                Score: {selectedMatch.innings1.battingTeamCode} {selectedMatch.innings1.runs}/
-                {selectedMatch.innings1.wickets} ({Math.floor(selectedMatch.innings1.legalBalls / 6)}.
-                {selectedMatch.innings1.legalBalls % 6} ov) · Turn #{selectedMatch.turnId} (
-                {selectedMatch.turnState})
-              </p>
-            )}
-            <p className={styles.sectionHint} style={{ margin: 0 }}>
-              Both Playing XIs are locked cleanly on the server. Stage 2 will add the live over-by-over tactical cockpit &amp; ball-by-ball reveal here.
-            </p>
-          </div>
-        </div>
+          );
+        })()
       )}
     </div>
   );
