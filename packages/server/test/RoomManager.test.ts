@@ -1322,7 +1322,15 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       assert.equal((lastError(conns.CSK) as any)?.code, 'CAPTAINS_CONNECTED');
     }
     defaultRoom.handleMessage(makeSender(uidM2A), { type: 'AUTO_PLAY_MATCH', matchId: m2Id });
+    assert.equal(defaultRoom.state.activeMatches![m2Id].autoPlayVotes.length, 1);
     assert.equal(spectatorConn.messages.filter((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED').length, 0);
+    // Opposing captain declines auto-play -> clears pending votes and keeps match live
+    defaultRoom.handleMessage(makeSender(uidM2B), { type: 'AUTO_PLAY_MATCH', matchId: m2Id, decline: true });
+    assert.deepEqual(defaultRoom.state.activeMatches![m2Id].autoPlayVotes, []);
+    const declineEvt = spectatorConn.messages.find((m) => m.type === 'MATCH_AUTO_PLAY_VOTED' && (m as any).declinedByTeam) as any;
+    assert.ok(declineEvt);
+    // Both captains accept -> auto-play completes Match 2
+    defaultRoom.handleMessage(makeSender(uidM2A), { type: 'AUTO_PLAY_MATCH', matchId: m2Id });
     defaultRoom.handleMessage(makeSender(uidM2B), { type: 'AUTO_PLAY_MATCH', matchId: m2Id });
     const autoDone = spectatorConn.messages.find((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m2Id) as any;
     assert.ok(autoDone);

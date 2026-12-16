@@ -31,6 +31,7 @@ import {
   IconFlame,
   IconGloves,
   IconHome,
+  IconList,
   IconLock,
   IconPause,
   IconPlane,
@@ -39,6 +40,19 @@ import {
   IconTarget,
   IconTrophy,
 } from './icons/BidIcons';
+
+type TournamentTab = 'MATCH' | 'SCORECARD' | 'STANDINGS' | 'FIXTURES';
+
+function formatStandingNrr(nrr: number): string {
+  const formatted = nrr.toFixed(3);
+  return nrr > 0 ? `+${formatted}` : formatted;
+}
+
+function formatTeamScoreSummary(score: { runs: number; wickets: number; legalBalls: number; maxOvers: number }): string {
+  const ov = Math.floor(score.legalBalls / 6);
+  const rem = score.legalBalls % 6;
+  return `${score.runs}/${score.wickets} (${ov}.${rem})`;
+}
 
 const REVEAL_MS_PER_BALL = 1100;
 
@@ -160,6 +174,11 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   );
 
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TournamentTab>(() =>
+    roomState.phase === 'COMPLETED' ? 'FIXTURES' : 'MATCH'
+  );
+  const [autoPlayDeclineNotice, setAutoPlayDeclineNotice] = useState<string | null>(null);
+  const prevAutoPlayTrackRef = useRef<{ matchId: string; hadMyVote: boolean } | null>(null);
 
   const selectedMatch: MatchPublicState | null = useMemo(() => {
     if (selectedMatchId && roomState.activeMatches?.[selectedMatchId]) {
@@ -182,6 +201,41 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   }, [selectedMatch, myTeamCode]);
 
   const isCaptainInSelectedMatch = myMatchSide !== null;
+  const opponentTeamCode = useMemo(() => {
+    if (!selectedMatch || !myMatchSide) return null;
+    return myMatchSide === 'teamA' ? selectedMatch.teamBCode : selectedMatch.teamACode;
+  }, [selectedMatch, myMatchSide]);
+
+  // Detect opponent declining our auto-play request cleanly
+  useEffect(() => {
+    if (!selectedMatch || !myTeamCode || !isCaptainInSelectedMatch) {
+      prevAutoPlayTrackRef.current = null;
+      return;
+    }
+    const iVoted = selectedMatch.autoPlayVotes.includes(myTeamCode);
+    const prev = prevAutoPlayTrackRef.current;
+    if (
+      prev &&
+      prev.matchId === selectedMatch.matchId &&
+      prev.hadMyVote &&
+      !iVoted &&
+      selectedMatch.turnState !== 'COMPLETED'
+    ) {
+      setAutoPlayDeclineNotice(
+        `${opponentTeamCode || 'Opponent'} declined Auto-Play — match continues live.`
+      );
+    } else if (iVoted) {
+      setAutoPlayDeclineNotice(null);
+    }
+    prevAutoPlayTrackRef.current = { matchId: selectedMatch.matchId, hadMyVote: iVoted };
+  }, [selectedMatch, myTeamCode, isCaptainInSelectedMatch, opponentTeamCode]);
+
+  // Switch cleanly away from MATCH tab when tournament completes
+  useEffect(() => {
+    if (roomState.phase === 'COMPLETED' && (activeTab === 'MATCH' || activeTab === 'SCORECARD')) {
+      setActiveTab('FIXTURES');
+    }
+  }, [roomState.phase, activeTab]);
   const isMyXiServerLocked =
     myMatchSide === 'teamA'
       ? Boolean(selectedMatch?.xiSubmitted.teamA)
@@ -532,13 +586,347 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     roomClient.submitNextBatter(selectedMatch.matchId, selectedMatch.turnId, selectedNextBatterId);
   };
 
-  // Completed tournament state fallback (full results built in Stage 3)
+  const renderStandingsView = () => {
+    const standings = roomState.tournament?.standings || [];
+    if (standings.length === 0) {
+      return (
+        <div className={styles.scrollBody}>
+          <div className={styles.infoCenterCard}>
+            <h3 className={styles.sectionTitle}>POINTS TABLE</h3>
+            <p className={styles.sectionHint} style={{ margin: 0 }}>
+              Standings will populate once the tournament fixtures are ready.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className={styles.scrollBody}>
+        <div className={styles.cockpitStack}>
+          <section className={styles.decisionPanel} aria-label="Tournament points table">
+            <div className={styles.panelHeaderRow}>
+              <h3 className={styles.sectionTitle}>
+                <IconTrophy size={15} /> POINTS TABLE · {roomState.tournament?.format.replace(/_/g, ' ')}
+              </h3>
+              <span className={styles.sectionHint}>
+                {roomState.tournament?.phase === 'COMPLETED' ? 'FINAL' : roomState.tournament?.phase}
+              </span>
+            </div>
+
+            <div className={styles.standingsTableWrap}>
+              <table className={styles.standingsTable}>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>TEAM</th>
+                    <th>P</th>
+                    <th>W</th>
+                    <th>L</th>
+                    <th>T</th>
+                    <th>PTS</th>
+                    <th>NRR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {standings.map((row) => {
+                    const isMine = row.teamCode === myTeamCode;
+                    return (
+                      <tr
+                        key={row.teamCode}
+                        className={`${isMine ? styles.standingRowMine : ''} ${
+                          row.qualified ? styles.standingRowQualified : ''
+                        }`}
+                      >
+                        <td className="tabular-nums">{row.rank}</td>
+                        <td>
+                          <div className={styles.standingTeamCell}>
+                            <span className={styles.standingTeamCode}>{row.teamCode}</span>
+                            {isMine && <span className={styles.youTag}>YOU</span>}
+                            {row.qualified && <span className={styles.qualifyTag}>Q</span>}
+                          </div>
+                        </td>
+                        <td className="tabular-nums">{row.played}</td>
+                        <td className="tabular-nums">{row.won}</td>
+                        <td className="tabular-nums">{row.lost}</td>
+                        <td className="tabular-nums">{row.tied}</td>
+                        <td className={`${styles.standingPts} tabular-nums`}>{row.points}</td>
+                        <td
+                          className={`${
+                            row.nrr >= 0 ? styles.nrrPos : styles.nrrNeg
+                          } tabular-nums`}
+                        >
+                          {formatStandingNrr(row.nrr)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  };
+
+  const renderFixturesView = () => {
+    const fixtures = roomState.tournament?.fixtures || [];
+    return (
+      <div className={styles.scrollBody}>
+        <div className={styles.cockpitStack}>
+          {fixtures.length === 0 ? (
+            <div className={styles.infoCenterCard}>
+              <h3 className={styles.sectionTitle}>FIXTURES &amp; RESULTS</h3>
+              <p className={styles.sectionHint} style={{ margin: 0 }}>
+                No tournament fixtures scheduled.
+              </p>
+            </div>
+          ) : (
+            <div className={styles.fixturesList}>
+              {fixtures.map((fx) => {
+                const liveMatch = roomState.activeMatches?.[fx.matchId];
+                const isLive = fx.status === 'IN_PROGRESS' && Boolean(liveMatch);
+                const isDone = fx.status === 'COMPLETED' && Boolean(fx.result);
+                const liveInnings = liveMatch ? resolveAuthoritativeInnings(liveMatch) : null;
+                return (
+                  <article
+                    key={fx.matchId}
+                    className={`${styles.fixtureCard} ${isLive ? styles.fixtureCardLive : ''}`}
+                  >
+                    <div className={styles.fixtureCardTop}>
+                      <span className={styles.fixtureRoundMeta}>
+                        R{fx.roundNumber} · {fx.label.toUpperCase()}
+                      </span>
+                      <span
+                        className={`${styles.fixtureStatusPill} ${
+                          isLive
+                            ? styles.fixtureStatusLive
+                            : isDone
+                            ? styles.fixtureStatusDone
+                            : styles.fixtureStatusPending
+                        }`}
+                      >
+                        {isLive ? 'LIVE' : fx.status}
+                      </span>
+                    </div>
+
+                    <div className={styles.fixtureMatchupRow}>
+                      <span className={styles.fixtureTeamName}>
+                        {fx.teamACode || 'TBD'}
+                        {fx.teamACode && fx.teamACode === myTeamCode ? ' (YOU)' : ''}
+                      </span>
+                      <span className={styles.fixtureVs}>VS</span>
+                      <span className={styles.fixtureTeamName}>
+                        {fx.teamBCode || 'TBD'}
+                        {fx.teamBCode && fx.teamBCode === myTeamCode ? ' (YOU)' : ''}
+                      </span>
+                    </div>
+
+                    {isDone && fx.result && (
+                      <div className={styles.fixtureResultBlock}>
+                        <div className={`${styles.fixtureScoreRow} tabular-nums`}>
+                          <span>
+                            {fx.teamACode}: {formatTeamScoreSummary(fx.result.teamAScore)}
+                          </span>
+                          <span>
+                            {fx.teamBCode}: {formatTeamScoreSummary(fx.result.teamBScore)}
+                          </span>
+                        </div>
+                        <div className={styles.fixtureMarginLine}>
+                          <strong>{fx.result.marginText}</strong>
+                          {fx.result.isSuperOverTieBreaker && (
+                            <span className={styles.superOverBadge}>SUPER OVER</span>
+                          )}
+                        </div>
+                        {fx.result.playerOfMatchName && (
+                          <div className={styles.potmLine}>
+                            <IconTrophy size={13} />
+                            <span>Player of the Match: {fx.result.playerOfMatchName}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {isLive && liveMatch && (
+                      <div className={styles.fixtureLiveFooter}>
+                        <span className={`${styles.sectionHint} tabular-nums`}>
+                          {liveMatch.turnState === 'XI_PREP'
+                            ? 'XI Selection in progress'
+                            : liveInnings
+                            ? `${liveInnings.battingTeamCode} ${liveInnings.runs}/${liveInnings.wickets} (${formatOversText(liveInnings.legalBalls)} ov)`
+                            : 'Match Live'}
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.switchMatchBtn}
+                          onClick={() => {
+                            setSelectedMatchId(fx.matchId);
+                            setActiveTab('MATCH');
+                          }}
+                        >
+                          {myTeamCode && (fx.teamACode === myTeamCode || fx.teamBCode === myTeamCode)
+                            ? 'OPEN MATCH'
+                            : 'SPECTATE'}
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderInningsCard = (title: string, inn: MatchInningsPublicState) => {
+    const batters = Object.values(inn.batters || {}).sort((a, b) => a.battingOrder - b.battingOrder);
+    const bowlers = Object.values(inn.bowlers || {}).filter(
+      (b) => b.legalBalls > 0 || b.runsConceded > 0 || b.wickets > 0 || b.wides > 0 || b.noBalls > 0
+    );
+    return (
+      <section key={title} className={styles.decisionPanel}>
+        <div className={styles.panelHeaderRow}>
+          <h3 className={styles.sectionTitle}>
+            {title} · {inn.battingTeamCode}
+          </h3>
+          <span className={`${styles.scorecardTotalChip} tabular-nums`}>
+            {inn.runs}/{inn.wickets} ({formatOversText(inn.legalBalls)} ov)
+          </span>
+        </div>
+
+        <div className={styles.standingsTableWrap}>
+          <table className={styles.standingsTable}>
+            <thead>
+              <tr>
+                <th>BATTER</th>
+                <th>R</th>
+                <th>B</th>
+                <th>4s</th>
+                <th>6s</th>
+                <th>SR</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batters.map((bat) => {
+                const sr = bat.balls > 0 ? ((bat.runs * 100) / bat.balls).toFixed(1) : '0.0';
+                return (
+                  <tr key={bat.playerId}>
+                    <td>
+                      <div className={styles.scorecardNameCell}>
+                        <strong>
+                          {bat.name}
+                          {!bat.isOut ? '*' : ''}
+                        </strong>
+                        <span className={styles.dismissalSubText}>
+                          {bat.isOut ? bat.dismissalText || bat.dismissalType || 'out' : 'not out'}
+                        </span>
+                      </div>
+                    </td>
+                    <td className={`${styles.standingPts} tabular-nums`}>{bat.runs}</td>
+                    <td className="tabular-nums">{bat.balls}</td>
+                    <td className="tabular-nums">{bat.fours}</td>
+                    <td className="tabular-nums">{bat.sixes}</td>
+                    <td className="tabular-nums">{sr}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {bowlers.length > 0 && (
+          <div className={styles.standingsTableWrap}>
+            <table className={styles.standingsTable}>
+              <thead>
+                <tr>
+                  <th>BOWLER ({inn.bowlingTeamCode})</th>
+                  <th>O</th>
+                  <th>M</th>
+                  <th>R</th>
+                  <th>W</th>
+                  <th>ECON</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bowlers.map((bw) => {
+                  const econ =
+                    bw.legalBalls > 0 ? ((bw.runsConceded * 6) / bw.legalBalls).toFixed(2) : '0.00';
+                  return (
+                    <tr key={bw.playerId}>
+                      <td>
+                        <strong>{bw.name}</strong>
+                      </td>
+                      <td className="tabular-nums">{formatOversText(bw.legalBalls)}</td>
+                      <td className="tabular-nums">{bw.maidens}</td>
+                      <td className="tabular-nums">{bw.runsConceded}</td>
+                      <td className={`${styles.standingPts} tabular-nums`}>{bw.wickets}</td>
+                      <td className="tabular-nums">{econ}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderScorecardView = () => {
+    if (!selectedMatch || !selectedMatch.innings1) {
+      return (
+        <div className={styles.scrollBody}>
+          <div className={styles.infoCenterCard}>
+            <h3 className={styles.sectionTitle}>MATCH SCORECARD</h3>
+            <p className={styles.sectionHint} style={{ margin: 0 }}>
+              Full batting and bowling cards appear once the match starts.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className={styles.scrollBody}>
+        <div className={styles.cockpitStack}>
+          {renderInningsCard('1ST INNINGS', selectedMatch.innings1)}
+          {selectedMatch.innings2 && renderInningsCard('2ND INNINGS', selectedMatch.innings2)}
+          {selectedMatch.superOver1 && renderInningsCard('SUPER OVER 1', selectedMatch.superOver1)}
+          {selectedMatch.superOver2 && renderInningsCard('SUPER OVER 2', selectedMatch.superOver2)}
+
+          {selectedMatch.overSummaries.length > 0 && (
+            <section className={styles.decisionPanel}>
+              <h3 className={styles.sectionTitle}>OVER-BY-OVER SUMMARY</h3>
+              <div className={styles.overHistoryList}>
+                {[...selectedMatch.overSummaries].reverse().map((ov, i) => (
+                  <div key={`${ov.innings}-${ov.overNumber}-${i}`} className={styles.overHistoryItem}>
+                    <span className={`${styles.overHistoryBadge} tabular-nums`}>
+                      {ov.isSuperOver ? `SO${ov.innings}` : `INN${ov.innings}`} · OV {ov.overNumber}
+                    </span>
+                    <span className={styles.overHistoryText}>
+                      {ov.bowlerName} · <strong>{ov.runsInOver}r / {ov.wicketsInOver}w</strong> · {ov.tactic} vs{' '}
+                      {ov.placement} ({ov.summaryLine})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Completed tournament final view (Stage 3)
   if (roomState.phase === 'COMPLETED' && roomState.tournament) {
     const trn = roomState.tournament;
     return (
       <div className={styles.stageShell}>
-        <div className={styles.scrollBody}>
-          <div className={styles.infoCenterCard}>
+        <div className={styles.topBar}>
+          <div className={styles.matchHeaderMeta}>
             <div className={styles.matchLabelRow}>
               <span className={styles.roundTag}>
                 <IconTrophy size={13} /> TOURNAMENT CONCLUDED
@@ -548,17 +936,40 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
               CHAMPION: {trn.championTeamCode || 'TBD'}
               {trn.runnerUpTeamCode ? ` · RUNNER-UP: ${trn.runnerUpTeamCode}` : ''}
             </h2>
-            <p className={styles.sectionHint} style={{ margin: 0 }}>
-              Full tournament points table, fixtures &amp; scorecards are next in Stage 3.
-            </p>
-            <div>
-              <button type="button" className={styles.lockCtaBtn} onClick={onReturnHome}>
-                <IconHome size={15} />
-                <span>RETURN HOME</span>
-              </button>
-            </div>
+          </div>
+
+          <div className={styles.topControls}>
+            <button type="button" className={styles.lockCtaBtn} style={{ minHeight: '44px', flex: '0 0 auto' }} onClick={onReturnHome}>
+              <IconHome size={15} />
+              <span>RETURN HOME</span>
+            </button>
           </div>
         </div>
+
+        <div className={styles.stageNavBar} role="tablist" aria-label="Tournament results sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'STANDINGS'}
+            className={`${styles.stageNavTab} ${activeTab === 'STANDINGS' ? styles.stageNavTabActive : ''}`}
+            onClick={() => setActiveTab('STANDINGS')}
+          >
+            <IconTrophy size={14} />
+            <span>STANDINGS</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'FIXTURES'}
+            className={`${styles.stageNavTab} ${activeTab === 'FIXTURES' ? styles.stageNavTabActive : ''}`}
+            onClick={() => setActiveTab('FIXTURES')}
+          >
+            <IconList size={14} />
+            <span>RESULTS &amp; FIXTURES ({trn.fixtures.length})</span>
+          </button>
+        </div>
+
+        {activeTab === 'STANDINGS' ? renderStandingsView() : renderFixturesView()}
       </div>
     );
   }
@@ -631,8 +1042,54 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         </div>
       </div>
 
+      {/* Stage 3 Navigation Bar */}
+      <div className={styles.stageNavBar} role="tablist" aria-label="Tournament views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'MATCH'}
+          className={`${styles.stageNavTab} ${activeTab === 'MATCH' ? styles.stageNavTabActive : ''}`}
+          onClick={() => setActiveTab('MATCH')}
+        >
+          <IconBat size={14} />
+          <span>LIVE MATCH</span>
+        </button>
+        {selectedMatch.phase !== 'XI_PREP' && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'SCORECARD'}
+            className={`${styles.stageNavTab} ${activeTab === 'SCORECARD' ? styles.stageNavTabActive : ''}`}
+            onClick={() => setActiveTab('SCORECARD')}
+          >
+            <IconList size={14} />
+            <span>SCORECARD</span>
+          </button>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'STANDINGS'}
+          className={`${styles.stageNavTab} ${activeTab === 'STANDINGS' ? styles.stageNavTabActive : ''}`}
+          onClick={() => setActiveTab('STANDINGS')}
+        >
+          <IconTrophy size={14} />
+          <span>STANDINGS</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'FIXTURES'}
+          className={`${styles.stageNavTab} ${activeTab === 'FIXTURES' ? styles.stageNavTabActive : ''}`}
+          onClick={() => setActiveTab('FIXTURES')}
+        >
+          <IconShield size={14} />
+          <span>FIXTURES</span>
+        </button>
+      </div>
+
       {/* Parallel Round Match Switcher */}
-      {activeMatchesList.length > 1 && (
+      {activeTab === 'MATCH' && activeMatchesList.length > 1 && (
         <div className={styles.fixtureSwitcher} role="tablist" aria-label="Round matches">
           {activeMatchesList.map((fx) => {
             const active = fx.matchId === selectedMatch.matchId;
@@ -656,7 +1113,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         </div>
       )}
 
-      {/* Connection / Restored Pause Notices */}
+      {/* Connection / Restored Pause / Auto-Play Prompt Notices */}
       {!wsConnected && (
         <div className={styles.statusBannerDanger} role="alert">
           <IconAlert size={16} />
@@ -675,8 +1132,130 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         </div>
       )}
 
-      {/* Stage 1 Core: XI Selection & Batting Order */}
-      {selectedMatch.turnState === 'XI_PREP' ? (
+      {autoPlayDeclineNotice && (
+        <div className={styles.statusBannerInfo} role="status">
+          <IconAlert size={15} />
+          <span style={{ flex: 1 }}>{autoPlayDeclineNotice}</span>
+          <button
+            type="button"
+            className={styles.bannerDismissBtn}
+            onClick={() => setAutoPlayDeclineNotice(null)}
+            aria-label="Dismiss auto-play notice"
+          >
+            <IconClose size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Stage 3 Accept / Decline Auto-Play Prompt for Opposing Captain */}
+      {selectedMatch.turnState !== 'COMPLETED' && (() => {
+        const iVoted = Boolean(myTeamCode && selectedMatch.autoPlayVotes.includes(myTeamCode));
+        const oppVoted = Boolean(opponentTeamCode && selectedMatch.autoPlayVotes.includes(opponentTeamCode));
+        const ownerA = roomState.teamAssignments[selectedMatch.teamACode];
+        const ownerB = roomState.teamAssignments[selectedMatch.teamBCode];
+        const capAConn = Boolean(ownerA && roomState.participants[ownerA]?.connected);
+        const capBConn = Boolean(ownerB && roomState.participants[ownerB]?.connected);
+        const anyCaptainOffline = !capAConn || !capBConn;
+
+        if (isCaptainInSelectedMatch && oppVoted && !iVoted) {
+          return (
+            <div className={styles.autoPlayPromptBar} role="alertdialog" aria-label="Auto-play request">
+              <div className={styles.autoPlayPromptText}>
+                <IconBolt size={16} />
+                <span>
+                  <strong>{opponentTeamCode}</strong> wants to Auto-Play the rest of this match.
+                </span>
+              </div>
+              <div className={styles.autoPlayPromptActions}>
+                <button
+                  type="button"
+                  className={styles.autoPlayAcceptBtn}
+                  disabled={!wsConnected}
+                  onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, false)}
+                >
+                  <IconCheck size={14} />
+                  <span>ACCEPT</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.autoPlayDeclineBtn}
+                  disabled={!wsConnected}
+                  onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, true)}
+                >
+                  <IconClose size={14} />
+                  <span>DECLINE</span>
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        if (activeTab !== 'MATCH') return null;
+
+        if (isCaptainInSelectedMatch && iVoted) {
+          return (
+            <div className={styles.autoPlayWaitStrip}>
+              <span>
+                AUTO-PLAY REQUESTED · Waiting for {opponentTeamCode} to Accept or Decline…
+              </span>
+              <button
+                type="button"
+                className={styles.autoPlayDeclineBtn}
+                disabled={!wsConnected}
+                onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, true)}
+              >
+                CANCEL
+              </button>
+            </div>
+          );
+        }
+
+        return (
+          <div className={styles.autoPlayBar}>
+            {isCaptainInSelectedMatch ? (
+              <button
+                type="button"
+                className={styles.autoPlayTriggerBtn}
+                disabled={!wsConnected || !roomClient}
+                onClick={() => {
+                  setAutoPlayDeclineNotice(null);
+                  roomClient?.autoPlayMatch(selectedMatch.matchId, false);
+                }}
+              >
+                <IconBolt size={14} />
+                <span>REQUEST AUTO-PLAY MATCH</span>
+              </button>
+            ) : isHost ? (
+              <button
+                type="button"
+                className={styles.autoPlayTriggerBtn}
+                disabled={!wsConnected || !roomClient || !anyCaptainOffline}
+                title={
+                  anyCaptainOffline
+                    ? 'Simulate match immediately while a captain is disconnected'
+                    : 'Both captains are online — only captains may auto-play this match'
+                }
+                onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, false)}
+              >
+                <IconBolt size={14} />
+                <span>
+                  {anyCaptainOffline
+                    ? 'HOST AUTO-PLAY (CAPTAIN OFFLINE)'
+                    : 'AUTO-PLAY CONTROLLED BY CAPTAINS'}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        );
+      })()}
+
+      {activeTab === 'STANDINGS'
+        ? renderStandingsView()
+        : activeTab === 'FIXTURES'
+        ? renderFixturesView()
+        : activeTab === 'SCORECARD'
+        ? renderScorecardView()
+        : (selectedMatch.turnState === 'XI_PREP' ? (
         isCaptainInSelectedMatch ? (
           <>
             <div className={styles.xiStatusStrip}>
@@ -1452,7 +2031,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
             </div>
           );
         })()
-      )}
+      ))}
     </div>
   );
 };

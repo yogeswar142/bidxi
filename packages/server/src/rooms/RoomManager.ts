@@ -1119,7 +1119,7 @@ export class MemoryRoom {
           this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Tournament is not active.' });
           return;
         }
-        this.tournamentRunner.handleAutoPlayMatch(userId, msg.matchId);
+        this.tournamentRunner.handleAutoPlayMatch(userId, msg.matchId, msg.decline);
         break;
       }
 

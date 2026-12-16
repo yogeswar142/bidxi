@@ -259,8 +259,8 @@ export class RoomClient {
     this.send({ type: 'SUBMIT_NEXT_BATTER', matchId, turnId, playerId });
   }
 
-  public autoPlayMatch(matchId: string) {
-    this.send({ type: 'AUTO_PLAY_MATCH', matchId });
+  public autoPlayMatch(matchId: string, decline = false) {
+    this.send({ type: 'AUTO_PLAY_MATCH', matchId, ...(decline ? { decline: true } : {}) });
   }
 
   public pauseTournament() {

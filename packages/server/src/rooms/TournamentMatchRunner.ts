@@ -556,7 +556,7 @@ export class TournamentMatchRunner {
     this.resolveNextBatterTurn(m, playerId);
   }
 
-  public handleAutoPlayMatch(userId: string, matchId: string): void {
+  public handleAutoPlayMatch(userId: string, matchId: string, decline = false): void {
     const state = this.callbacks.getState();
     const m = this.matches.get(matchId);
     if (!m) {
@@ -604,6 +604,23 @@ export class TournamentMatchRunner {
     }
 
     const voterTeam = isCaptainA ? m.teamACode : m.teamBCode;
+    if (decline) {
+      if (!isCaptainA && !isCaptainB) return;
+      m.autoPlayVotes.clear();
+      if (state.activeMatches?.[m.matchId]) {
+        state.activeMatches[m.matchId].autoPlayVotes = [];
+      }
+      this.callbacks.broadcast({
+        type: 'MATCH_AUTO_PLAY_VOTED',
+        matchId: m.matchId,
+        teamCode: voterTeam,
+        autoPlayVotes: [],
+        declinedByTeam: voterTeam,
+      });
+      this.callbacks.scheduleDebouncedPersist('match_autoplay_declined');
+      return;
+    }
+
     if (!m.autoPlayVotes.has(voterTeam)) {
       m.autoPlayVotes.add(voterTeam);
       const autoPlayVotes = Array.from(m.autoPlayVotes);

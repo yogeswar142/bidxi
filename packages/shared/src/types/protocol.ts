@@ -281,7 +281,7 @@ export type ClientMessage =
   | { type: 'SUBMIT_BATTING_TACTIC'; matchId: string; turnId: number; tactic: BattingTactic; nextBatterId?: string }
   | { type: 'SUBMIT_BOWLING_PLAN'; matchId: string; turnId: number; bowlerId: string; placement: BowlingPlacement }
   | { type: 'SUBMIT_NEXT_BATTER'; matchId: string; turnId: number; playerId: string }
-  | { type: 'AUTO_PLAY_MATCH'; matchId: string }
+  | { type: 'AUTO_PLAY_MATCH'; matchId: string; decline?: boolean }
   | { type: 'PAUSE_TOURNAMENT' }
   | { type: 'RESUME_TOURNAMENT' };
 
@@ -405,7 +405,7 @@ export type ServerMessage =
       seq?: number;
       serverTime?: number;
     }
-  | { type: 'MATCH_AUTO_PLAY_VOTED'; matchId: string; teamCode: string; autoPlayVotes: string[]; seq?: number; serverTime?: number }
+  | { type: 'MATCH_AUTO_PLAY_VOTED'; matchId: string; teamCode: string; autoPlayVotes: string[]; declinedByTeam?: string; seq?: number; serverTime?: number }
   | {
       type: 'TOURNAMENT_MATCH_COMPLETED';
       matchId: string;

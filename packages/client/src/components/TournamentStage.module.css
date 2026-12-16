@@ -1002,3 +1002,422 @@
     align-items: flex-start;
   }
 }
+
+/* Stage 3 Tabs, Auto-Play Prompts, Standings, Fixtures & Scorecards */
+.stageNavBar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px clamp(10px, 2.5vw, 20px);
+  background: rgba(8, 15, 30, 0.94);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stageNavBar::-webkit-scrollbar {
+  display: none;
+}
+
+.stageNavTab {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stageNavTabActive {
+  color: var(--gold-bright);
+  border-color: var(--border-gold);
+  background: rgba(212, 175, 55, 0.14);
+}
+
+.bannerDismissBtn {
+  min-width: 36px;
+  min-height: 36px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.autoPlayPromptBar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px clamp(10px, 2.5vw, 20px);
+  background: rgba(217, 119, 6, 0.18);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+.autoPlayPromptText {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.autoPlayPromptActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.autoPlayAcceptBtn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(16, 185, 129, 0.7);
+  background: rgba(16, 185, 129, 0.25);
+  color: #a7f3d0;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.autoPlayDeclineBtn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(239, 68, 68, 0.65);
+  background: rgba(185, 28, 28, 0.24);
+  color: #fecaca;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.autoPlayWaitStrip,
+.autoPlayBar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px clamp(10px, 2.5vw, 20px);
+  background: rgba(7, 13, 25, 0.75);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--cyan-electric);
+}
+
+.autoPlayTriggerBtn {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.autoPlayTriggerBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Standings & Scorecards Tables */
+.standingsTableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.standingsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.standingsTable th,
+.standingsTable td {
+  padding: 8px 7px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.standingsTable th {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: var(--text-muted);
+}
+
+.standingRowQualified {
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.standingRowMine {
+  background: rgba(212, 175, 55, 0.11);
+}
+
+.standingTeamCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.standingTeamCode {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.youTag,
+.qualifyTag {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.youTag {
+  background: rgba(212, 175, 55, 0.22);
+  color: var(--gold-bright);
+}
+
+.qualifyTag {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.standingPts {
+  font-weight: 800;
+  color: var(--gold-bright);
+}
+
+.nrrPos {
+  color: #6ee7b7;
+}
+
+.nrrNeg {
+  color: #fca5a5;
+}
+
+/* Fixtures List */
+.fixturesList {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.fixtureCard {
+  background: var(--surface-tier-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fixtureCardLive {
+  border-color: var(--border-cyan);
+}
+
+.fixtureCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fixtureRoundMeta {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: var(--gold-bright);
+}
+
+.fixtureStatusPill {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.fixtureStatusLive {
+  background: rgba(0, 229, 255, 0.16);
+  color: var(--cyan-electric);
+}
+
+.fixtureStatusDone {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.fixtureStatusPending {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.fixtureMatchupRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fixtureTeamName {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.fixtureVs {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.fixtureResultBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.fixtureScoreRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.fixtureMarginLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.superOverBadge {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.potmLine {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--gold-bright);
+}
+
+.fixtureLiveFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.switchMatchBtn {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-cyan);
+  background: rgba(0, 229, 255, 0.12);
+  color: var(--cyan-electric);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.scorecardTotalChip {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--cyan-electric);
+}
+
+.scorecardNameCell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dismissalSubText {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.overHistoryList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.overHistoryItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.overHistoryBadge {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cyan-electric);
+}
+
+.overHistoryText {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

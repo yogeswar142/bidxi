@@ -355,11 +355,15 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
       if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
         return { ok: false, code: 'INVALID_MATCH_ID', error: 'AUTO_PLAY_MATCH requires a specific matchId' };
       }
+      if (parsed.decline !== undefined && typeof parsed.decline !== 'boolean') {
+        return { ok: false, code: 'INVALID_AUTO_PLAY_PAYLOAD', error: 'decline must be boolean' };
+      }
       return {
         ok: true,
         data: {
           type: 'AUTO_PLAY_MATCH',
           matchId: parsed.matchId.trim(),
+          ...(parsed.decline !== undefined ? { decline: parsed.decline } : {}),
         },
       };
     }
