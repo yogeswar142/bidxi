@@ -145,10 +145,10 @@ export interface BallEvent {
   wicketsAfter: number;
   legalBallsAfter: number;
   eventKind: CommentaryEventKind;
-  templateId: string;
-  extraTemplateIds: string[];
+  templateId?: string;
+  extraTemplateIds?: string[];
   triggeredTraits?: PlayerTrait[];
-  vars: CommentaryTemplateVars;
+  vars?: CommentaryTemplateVars;
   /** Reconstructed dynamically by commentary engine if omitted in storage */
   commentary?: string;
 }

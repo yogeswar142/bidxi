@@ -716,4 +716,144 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
     mgr.clearAllForTest();
   });
+
+  if (isMongoConfigured()) {
+    test(
+      'eligible COMPLETED auction and active TOURNAMENT mid-match state survive Render restart in bidxi_test without leaking pending locks',
+      { timeout: 60_000 },
+      async () => {
+        assertSafeTestDatabase(getConfiguredMongoDbName());
+        const db = await getMongoDb();
+        const roomsRepo = new MongoRoomsRepository(db);
+        const col = db.collection<RoomDocument>('rooms');
+        const trnCode = `XI-TR${Date.now().toString(36).slice(-3).toUpperCase()}`;
+
+        try {
+          const mgr = RoomManager.getInstance();
+          mgr.clearAllForTest();
+          const q1 = new RoomPersistenceQueue(roomsRepo, { instanceId: 'render-inst-1', debounceMs: 50 });
+          mgr.setPersistence(q1);
+
+          const keepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'WICKET_KEEPER');
+          const domestic = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role !== 'WICKET_KEEPER' && p.subRole !== 'WK');
+
+          const room = mgr.createRoom(
+            'host-tr',
+            trnCode,
+            { startingPurseCr: 200, bidTimerSeconds: 15, minSquadSize: 11, maxSquadSize: 18, maxOverseas: 8 },
+            { celebrationDelayMs: 0, revealDelayMs: 0, xiPrepSeconds: 60, matchTurnSeconds: 15, nextBatterSeconds: 10 },
+            'HostTR'
+          );
+          const sendHost = { userId: 'host-tr', username: 'HostTR', accountType: 'guest' as const, isVerified: true as const };
+          const sendP2 = { userId: 'p2-tr', username: 'P2TR', accountType: 'guest' as const, isVerified: true as const };
+          const hostMsgs: ServerMessage[] = [];
+          const p2Msgs: ServerMessage[] = [];
+
+          room.addConnection('host-tr', { userId: 'host-tr', send: (m) => hostMsgs.push(m) });
+          room.handleMessage(sendHost, { type: 'JOIN_ROOM', roomCode: trnCode, user: { id: 'host-tr', username: 'HostTR' } });
+          room.handleMessage(sendHost, { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+
+          room.addConnection('p2-tr', { userId: 'p2-tr', send: (m) => p2Msgs.push(m) });
+          room.handleMessage(sendP2, { type: 'JOIN_ROOM', roomCode: trnCode, user: { id: 'p2-tr', username: 'P2TR' } });
+          room.handleMessage(sendP2, { type: 'CLAIM_TEAM', teamCode: 'MI' });
+
+          room.handleMessage(sendHost, { type: 'START_AUCTION' });
+          room.state.teamRosters.CSK.players = [keepers[0], ...domestic.slice(0, 10)].map((player) => ({ player, priceLakhs: 20 }));
+          room.state.teamRosters.MI.players = [keepers[1], ...domestic.slice(10, 20)].map((player) => ({ player, priceLakhs: 20 }));
+          room.endAuction();
+          await mgr.flushPersistence(5000);
+
+          const savedCompleted = await roomsRepo.findByCode(trnCode);
+          assert.ok(savedCompleted && savedCompleted.finishedAt);
+          const expectedCompletedExp = savedCompleted.expiresAt.getTime();
+          assert.equal(savedCompleted.snapshot.tournamentEligibility?.eligible, true);
+
+          // 1. Wipe server memory -> restore COMPLETED eligible auction -> preserves 7d TTL & starts tournament cleanly!
+          mgr.clearAllForTest();
+          const q2 = new RoomPersistenceQueue(roomsRepo, { instanceId: 'render-inst-2', debounceMs: 50 });
+          mgr.setPersistence(q2);
+          const restoredCompletedCount = await mgr.restoreUnfinishedRooms(0, {
+            xiPrepSeconds: 60,
+            matchTurnSeconds: 15,
+            nextBatterSeconds: 10,
+          });
+          assert.ok(restoredCompletedCount >= 1);
+
+          const docAfterClaim = await roomsRepo.findByCode(trnCode);
+          assert.equal(docAfterClaim?.expiresAt.getTime(), expectedCompletedExp);
+
+          const rRestored = mgr.getRoomByCode(trnCode)!;
+          assert.equal(rRestored.state.phase, 'COMPLETED');
+          rRestored.addConnection('host-tr', { userId: 'host-tr', send: (m) => hostMsgs.push(m) });
+          rRestored.handleMessage(sendHost, { type: 'JOIN_ROOM', roomCode: trnCode, user: { id: 'host-tr', username: 'HostTR' } });
+          rRestored.addConnection('p2-tr', { userId: 'p2-tr', send: (m) => p2Msgs.push(m) });
+          rRestored.handleMessage(sendP2, { type: 'JOIN_ROOM', roomCode: trnCode, user: { id: 'p2-tr', username: 'P2TR' } });
+
+          rRestored.handleMessage(sendHost, { type: 'START_TOURNAMENT' });
+          assert.equal(rRestored.state.phase, 'TOURNAMENT');
+
+          const matchId = Object.keys(rRestored.state.activeMatches!)[0];
+          const xiCsk = rRestored.state.teamRosters.CSK.players.map((e) => e.player.id);
+          const xiMi = rRestored.state.teamRosters.MI.players.map((e) => e.player.id);
+          rRestored.handleMessage(sendHost, { type: 'SUBMIT_MATCH_XI', matchId, turnId: 0, playerIds: xiCsk });
+          rRestored.handleMessage(sendP2, { type: 'SUBMIT_MATCH_XI', matchId, turnId: 0, playerIds: xiMi });
+
+          // Lock batting tactic for turnId 1 BEFORE simulated Render crash, without bowling lock yet
+          const pubMatch = rRestored.state.activeMatches![matchId];
+          const batFirst = pubMatch.battingFirstCode!;
+          const batSender = batFirst === 'CSK' ? sendHost : sendP2;
+          const bowlSender = batFirst === 'CSK' ? sendP2 : sendHost;
+          const bowlRoster = (batFirst === 'CSK' ? xiMi : xiCsk);
+
+          rRestored.handleMessage(batSender, { type: 'SUBMIT_BATTING_TACTIC', matchId, turnId: 1, tactic: 'Loft' });
+          await mgr.flushPersistence(5000);
+
+          // 2. Wipe server memory mid-match -> restore paused -> verify pending tactic does not leak -> resume & resolve turn 1!
+          mgr.clearAllForTest();
+          const q3 = new RoomPersistenceQueue(roomsRepo, { instanceId: 'render-inst-3', debounceMs: 50 });
+          mgr.setPersistence(q3);
+          await mgr.restoreUnfinishedRooms(0, {
+            xiPrepSeconds: 60,
+            matchTurnSeconds: 15,
+            nextBatterSeconds: 10,
+          });
+
+          const rMid = mgr.getRoomByCode(trnCode)!;
+          assert.equal(rMid.state.phase, 'TOURNAMENT');
+          assert.equal(rMid.state.isPaused, true);
+          assert.equal(rMid.state.restoredPauseNotice, true);
+          assert.equal(rMid.state.activeMatches![matchId].battingLocked, true);
+          assert.equal(rMid.state.activeMatches![matchId].bowlingLocked, false);
+          assert.equal(JSON.stringify(rMid.state.activeMatches![matchId]).includes('Loft'), false);
+
+          const snapMsgs: ServerMessage[] = [];
+          rMid.addConnection('host-tr', { userId: 'host-tr', send: (m) => snapMsgs.push(m) });
+          rMid.handleMessage(sendHost, { type: 'JOIN_ROOM', roomCode: trnCode, user: { id: 'host-tr', username: 'HostTR' } });
+          rMid.addConnection('p2-tr', { userId: 'p2-tr', send: (m) => snapMsgs.push(m) });
+          rMid.handleMessage(sendP2, { type: 'JOIN_ROOM', roomCode: trnCode, user: { id: 'p2-tr', username: 'P2TR' } });
+
+          rMid.handleMessage(sendHost, { type: 'RESUME_TOURNAMENT' });
+          assert.equal(rMid.state.isPaused, false);
+
+          // Bowling captain submits for turnId 1 -> immediately resolves Over 1 using persisted battingLock!
+          rMid.handleMessage(bowlSender, {
+            type: 'SUBMIT_BOWLING_PLAN',
+            matchId,
+            turnId: 1,
+            bowlerId: bowlRoster[6],
+            placement: 'Balanced',
+          });
+          const overMsg = snapMsgs.find((m) => m.type === 'MATCH_OVER_RESULT' && m.resolvedTurnId === 1) as any;
+          assert.ok(overMsg, 'Restored match should resolve turnId 1 cleanly using persisted battingLock');
+          assert.equal(overMsg.nextTurnId, 2);
+
+          await mgr.flushPersistence(5000);
+          mgr.clearAllForTest();
+        } finally {
+          await col.deleteMany({ code: trnCode });
+          await closeMongoPool();
+        }
+      }
+    );
+  }
 });

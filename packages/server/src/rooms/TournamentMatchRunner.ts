@@ -100,6 +100,12 @@ function toPublicInnings(inn: MatchSimState['innings1'] | null): MatchInningsPub
   };
 }
 
+function toWireBallEvent(ball: BallEvent): BallEvent {
+  if (!ball.commentary) return ball;
+  const { templateId: _t, extraTemplateIds: _e, vars: _v, ...rest } = ball;
+  return rest;
+}
+
 function getActiveInningsKey(sim: MatchSimState): ActiveInningsKey | null {
   switch (sim.phase) {
     case 'FIRST_INNINGS':
@@ -162,7 +168,7 @@ export class TournamentMatchRunner {
       this.matches.set(fx.matchId, m);
       activeMatches[fx.matchId] = this.toPublicMatch(m);
     }
-    state.activeMatches = activeMatches;
+    state.activeMatches = { ...activeMatches };
 
     this.callbacks.broadcast({
       type: 'TOURNAMENT_STARTED',
@@ -822,7 +828,8 @@ export class TournamentMatchRunner {
     const hadSuperOver2Before = Boolean(sim.superOver2);
 
     const out = simulateOverSegment(sim, input);
-    m.recentBalls = out.balls;
+    const wireBalls = out.balls.map(toWireBallEvent);
+    m.recentBalls = wireBalls;
     m.battingLock = null;
     m.bowlingLock = null;
 
@@ -936,7 +943,7 @@ export class TournamentMatchRunner {
       inningsDelta,
       ...(newInnings ? { newInnings } : {}),
       overSummary,
-      balls: out.balls,
+      balls: wireBalls,
     });
 
     if (isCompleted) {
@@ -981,7 +988,7 @@ export class TournamentMatchRunner {
         placement: innings.currentOverLegalBalls > 0 ? innings.currentOverPlacement : ai.placement,
         ...(nextBatter ? { nextBatterId: nextBatter } : {}),
       });
-      m.recentBalls = out.balls;
+      m.recentBalls = out.balls.map(toWireBallEvent);
     }
 
     m.turnState = 'COMPLETED';
@@ -1088,7 +1095,7 @@ export class TournamentMatchRunner {
       this.matches.set(fx.matchId, m);
       activeMatches[fx.matchId] = this.toPublicMatch(m);
     }
-    state.activeMatches = activeMatches;
+    state.activeMatches = { ...activeMatches };
 
     this.callbacks.broadcast({
       type: 'TOURNAMENT_ROUND_STARTED',

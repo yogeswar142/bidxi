@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { WebSocket } from 'ws';
 import {
+  CANONICAL_PLAYERS,
   ClientMessage,
+  IPL_TEAM_CODES,
   ServerMessage,
   MIN_PLAYER_BASE_PRICE_LAKHS,
   ROOM_CONFIG_LIMITS,
   hydrateWireRoomState,
+  compactRoomStateForWire,
   applyRoomServerEvent,
   fromWirePlayerRef,
   RoomState,
@@ -1082,5 +1085,372 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     assert.equal(raw1.length, 1);
     assert.equal(raw2.length, 1);
     assert.equal(raw1[0], raw2[0]);
+  });
+
+  test('tournament eligibility warnings, blitz/min-11 guards, and duplicate START_TOURNAMENT rejection', async () => {
+    // 1. Fast Blitz (minSquadSize: 5) cannot start tournament even if concluded
+    const blitzRoom = manager.createRoom(
+      'u1',
+      'XI-BLZ1',
+      { startingPurseCr: 60, bidTimerSeconds: 5, minSquadSize: 5, maxSquadSize: 5, maxOverseas: 2 },
+      { celebrationDelayMs: 0, revealDelayMs: 0 }
+    );
+    const hBlitz = connectUser(blitzRoom, 'u1', 'Host');
+    blitzRoom.handleMessage(makeSender('u1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    connectUser(blitzRoom, 'u2', 'User2');
+    blitzRoom.handleMessage(makeSender('u2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    blitzRoom.handleMessage(makeSender('u1'), { type: 'START_AUCTION' });
+    blitzRoom.endAuction();
+    assert.equal(blitzRoom.state.tournamentEligibility?.eligible, false);
+    blitzRoom.handleMessage(makeSender('u1'), { type: 'START_TOURNAMENT' });
+    assert.equal((lastError(hBlitz) as any)?.code, 'TOURNAMENT_REQUIRES_MIN_11');
+
+    // 2. Min-11 auction emits TEAM_XI_WARNING when signing 9+ non-WK players without a keeper
+    const warnRoom = manager.createRoom(
+      'u1',
+      'XI-WRN1',
+      { startingPurseCr: 200, bidTimerSeconds: 15, minSquadSize: 11, maxSquadSize: 11, maxOverseas: 4 },
+      { celebrationDelayMs: 0, revealDelayMs: 0 }
+    );
+    const hWarn = connectUser(warnRoom, 'u1', 'Host');
+    warnRoom.handleMessage(makeSender('u1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    connectUser(warnRoom, 'u2', 'User2');
+    warnRoom.handleMessage(makeSender('u2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    warnRoom.handleMessage(makeSender('u1'), { type: 'START_AUCTION' });
+
+    const pureBats = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'BATTER' && p.subRole !== 'WK');
+    const keepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'WICKET_KEEPER');
+
+    // Simulate CSK buying 8 domestic batters already, then winning 9th via LOT_SOLD -> triggers soft WK warning (2 slots left)
+    warnRoom.state.teamRosters.CSK.players = pureBats.slice(0, 8).map((player) => ({ player, priceLakhs: 20 }));
+    warnRoom.state.currentLot = {
+      player: pureBats[8],
+      lotNumber: 9,
+      totalLots: 182,
+      highestBidLakhs: 20,
+      highestBidderId: 'u1',
+      highestBidderTeam: 'CSK',
+      highestBidderName: 'Host',
+      timerRemaining: 15,
+      status: 'BIDDING',
+      skipVotes: [],
+    };
+    (warnRoom as any).finalizeLot(true);
+    const wkWarn = hWarn.messages.find((m) => m.type === 'TEAM_XI_WARNING' && m.teamCode === 'CSK') as any;
+    assert.ok(wkWarn, 'Expected TEAM_XI_WARNING when 9 non-WK players signed with max 11');
+    assert.equal(wkWarn.blocked, false);
+
+    // Fill CSK to 11 without any WK + MI cleanly with 1 WK -> only 1 eligible team -> START_TOURNAMENT rejected
+    warnRoom.state.teamRosters.CSK.players = pureBats.slice(0, 11).map((player) => ({ player, priceLakhs: 20 }));
+    warnRoom.state.teamRosters.MI.players = [keepers[0], ...pureBats.slice(11, 21)].map((player) => ({
+      player,
+      priceLakhs: 20,
+    }));
+    warnRoom.endAuction();
+    assert.equal(warnRoom.state.tournamentEligibility?.eligible, false);
+    warnRoom.handleMessage(makeSender('u1'), { type: 'START_TOURNAMENT' });
+    assert.equal((lastError(hWarn) as any)?.code, 'TOURNAMENT_NOT_ELIGIBLE');
+
+    // Add a legal XI for RCB -> >= 2 eligible teams -> starts cleanly, then second START_TOURNAMENT rejects
+    warnRoom.handleMessage(makeSender('u1'), { type: 'LEAVE_ROOM' });
+    const trnRoom = manager.createRoom(
+      'u1',
+      'XI-ELG1',
+      { startingPurseCr: 200, bidTimerSeconds: 15, minSquadSize: 11, maxSquadSize: 18, maxOverseas: 8 },
+      { celebrationDelayMs: 0, revealDelayMs: 0 }
+    );
+    const hTrn = connectUser(trnRoom, 'u1', 'Host');
+    trnRoom.handleMessage(makeSender('u1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    connectUser(trnRoom, 'u2', 'User2');
+    trnRoom.handleMessage(makeSender('u2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    trnRoom.state.phase = 'COMPLETED';
+    trnRoom.state.teamRosters.CSK.players = [keepers[0], ...pureBats.slice(0, 10)].map((player) => ({
+      player,
+      priceLakhs: 20,
+    }));
+    trnRoom.state.teamRosters.MI.players = [keepers[1], ...pureBats.slice(10, 20)].map((player) => ({
+      player,
+      priceLakhs: 20,
+    }));
+    trnRoom.handleMessage(makeSender('u1'), { type: 'START_TOURNAMENT' });
+    assert.equal(trnRoom.state.phase, 'TOURNAMENT');
+    assert.ok(trnRoom.state.tournament);
+
+    trnRoom.handleMessage(makeSender('u1'), { type: 'START_TOURNAMENT' });
+    assert.equal((lastError(hTrn) as any)?.code, 'TOURNAMENT_ALREADY_EXISTS');
+  });
+
+  test('10-team 5-parallel-match round: defaults (60s/15s/10s), early dual-lock, anti-peek, turnId checks, auto-play & payload sizes', async () => {
+    const keepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'WICKET_KEEPER');
+    const domesticNonWk = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role !== 'WICKET_KEEPER' && p.subRole !== 'WK');
+
+    // A) Default timer room checks 60s XI prep, 15s over lock, anti-peek, late/dup turnId ignore, early dual lock, and auto-play
+    const defaultRoom = manager.createRoom('u0', 'XI-10T1', {
+      startingPurseCr: 200,
+      bidTimerSeconds: 15,
+      minSquadSize: 11,
+      maxSquadSize: 18,
+      maxOverseas: 8,
+    });
+    const conns: Record<string, RecordedConnection> = {};
+    IPL_TEAM_CODES.forEach((code, idx) => {
+      const uid = `u${idx}`;
+      conns[code] = connectUser(defaultRoom, uid, `Mgr_${code}`);
+      defaultRoom.handleMessage(makeSender(uid, `Mgr_${code}`), { type: 'CLAIM_TEAM', teamCode: code });
+      const teamWk = keepers[idx % keepers.length];
+      const squad = [teamWk, ...domesticNonWk.slice(idx * 10, idx * 10 + 10)];
+      defaultRoom.state.teamRosters[code].players = squad.map((player) => ({ player, priceLakhs: 20 }));
+    });
+    const spectatorConn = connectUser(defaultRoom, 'spec-live', 'Spectator');
+    defaultRoom.endAuction();
+
+    const startTimeBefore = Date.now();
+    defaultRoom.handleMessage(makeSender('u0', 'Mgr_CSK'), { type: 'START_TOURNAMENT' });
+    assert.equal(defaultRoom.state.phase, 'TOURNAMENT');
+
+    const startedMsg = spectatorConn.messages.find((m) => m.type === 'TOURNAMENT_STARTED') as any;
+    assert.ok(startedMsg);
+    const activeIds = Object.keys(startedMsg.activeMatches);
+    assert.equal(activeIds.length, 5, '10 teams should run 5 Round-1 matches in parallel');
+    for (const id of activeIds) {
+      const pm = startedMsg.activeMatches[id];
+      assert.equal(pm.turnState, 'XI_PREP');
+      assert.ok(pm.xiPrepEndsAt - startTimeBefore >= 58_000, 'XI prep deadline should default to ~60s');
+    }
+
+    // Lock XI on Match 1 early -> advances immediately to FIRST_INNINGS with 15s turnEndsAt
+    const m1Id = activeIds[0];
+    const m1 = defaultRoom.state.activeMatches![m1Id];
+    const teamA = m1.teamACode;
+    const teamB = m1.teamBCode;
+    const xiA = defaultRoom.state.teamRosters[teamA].players.map((p) => p.player.id);
+    const xiB = defaultRoom.state.teamRosters[teamB].players.map((p) => p.player.id);
+
+    // Late turnId (turnId: 5) on SUBMIT_MATCH_XI is silently ignored
+    defaultRoom.handleMessage(makeSender(`u${IPL_TEAM_CODES.indexOf(teamA as any)}`), {
+      type: 'SUBMIT_MATCH_XI',
+      matchId: m1Id,
+      turnId: 5,
+      playerIds: xiA,
+    });
+    assert.equal(defaultRoom.state.activeMatches![m1Id].xiSubmitted.teamA, false);
+
+    // Valid lock for Team A & Team B on turnId 0 -> starts Match 1 early!
+    defaultRoom.handleMessage(makeSender(`u${IPL_TEAM_CODES.indexOf(teamA as any)}`), {
+      type: 'SUBMIT_MATCH_XI',
+      matchId: m1Id,
+      turnId: 0,
+      playerIds: xiA,
+    });
+    // Duplicate lock for Team A ignored
+    defaultRoom.handleMessage(makeSender(`u${IPL_TEAM_CODES.indexOf(teamA as any)}`), {
+      type: 'SUBMIT_MATCH_XI',
+      matchId: m1Id,
+      turnId: 0,
+      playerIds: xiA,
+    });
+    assert.equal(spectatorConn.messages.filter((m) => m.type === 'MATCH_XI_LOCKED' && m.matchId === m1Id).length, 1);
+
+    const overStartBefore = Date.now();
+    defaultRoom.handleMessage(makeSender(`u${IPL_TEAM_CODES.indexOf(teamB as any)}`), {
+      type: 'SUBMIT_MATCH_XI',
+      matchId: m1Id,
+      turnId: 0,
+      playerIds: xiB,
+    });
+    const matchStartedMsg = spectatorConn.messages.find((m) => m.type === 'MATCH_STARTED' && m.matchId === m1Id) as any;
+    assert.ok(matchStartedMsg);
+    assert.equal(matchStartedMsg.match.turnId, 1);
+    assert.equal(matchStartedMsg.match.turnState, 'OVER_LOCK');
+    assert.ok(matchStartedMsg.match.turnEndsAt - overStartBefore >= 13_500, 'Over lock should default to ~15s');
+
+    // Submit batting tactic for turnId 1 -> spectator must NOT see chosen tactic string!
+    const batCode = matchStartedMsg.match.battingFirstCode;
+    const bowlCode = matchStartedMsg.match.bowlingFirstCode;
+    const batUid = `u${IPL_TEAM_CODES.indexOf(batCode)}`;
+    const bowlUid = `u${IPL_TEAM_CODES.indexOf(bowlCode)}`;
+
+    defaultRoom.handleMessage(makeSender(batUid), {
+      type: 'SUBMIT_BATTING_TACTIC',
+      matchId: m1Id,
+      turnId: 1,
+      tactic: 'Slog',
+    });
+    // Duplicate submit ignored
+    defaultRoom.handleMessage(makeSender(batUid), {
+      type: 'SUBMIT_BATTING_TACTIC',
+      matchId: m1Id,
+      turnId: 1,
+      tactic: 'Defend',
+    });
+    assert.equal(spectatorConn.messages.filter((m) => m.type === 'MATCH_TURN_LOCKED').length, 1);
+    const lockMsgStr = JSON.stringify(spectatorConn.messages[spectatorConn.messages.length - 1]);
+    assert.equal(lockMsgStr.includes('Slog'), false, 'Pending tactic must not leak in broadcast');
+
+    // Bowling submit with wrong turnId (0) ignored -> valid submit turnId 1 resolves Over 1 early via slim MATCH_OVER_RESULT
+    const bowlXi = defaultRoom.state.teamRosters[bowlCode].players.map((p) => p.player);
+    defaultRoom.handleMessage(makeSender(bowlUid), {
+      type: 'SUBMIT_BOWLING_PLAN',
+      matchId: m1Id,
+      turnId: 0,
+      bowlerId: bowlXi[6].id,
+      placement: 'Attacking',
+    });
+    assert.equal(spectatorConn.messages.filter((m) => m.type === 'MATCH_OVER_RESULT').length, 0);
+
+    defaultRoom.handleMessage(makeSender(bowlUid), {
+      type: 'SUBMIT_BOWLING_PLAN',
+      matchId: m1Id,
+      turnId: 1,
+      bowlerId: bowlXi[6].id,
+      placement: 'Attacking',
+    });
+
+    const overResMsg = spectatorConn.messages.find((m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1Id) as any;
+    assert.ok(overResMsg, 'Both locks should immediately emit slim MATCH_OVER_RESULT');
+    assert.equal(overResMsg.resolvedTurnId, 1);
+    assert.equal((overResMsg as any).match, undefined, 'MATCH_OVER_RESULT must send deltas, not full MatchPublicState');
+    assert.equal(typeof overResMsg.inningsDelta.runs, 'number');
+
+    // Auto-play voting checks on Match 2 (Host non-captain blocked when both captains connected)
+    const m2Id = activeIds[1];
+    const m2 = defaultRoom.state.activeMatches![m2Id];
+    const uidM2A = `u${IPL_TEAM_CODES.indexOf(m2.teamACode as any)}`;
+    const uidM2B = `u${IPL_TEAM_CODES.indexOf(m2.teamBCode as any)}`;
+    if (uidM2A !== 'u0' && uidM2B !== 'u0') {
+      defaultRoom.handleMessage(makeSender('u0'), { type: 'AUTO_PLAY_MATCH', matchId: m2Id });
+      assert.equal((lastError(conns.CSK) as any)?.code, 'CAPTAINS_CONNECTED');
+    }
+    defaultRoom.handleMessage(makeSender(uidM2A), { type: 'AUTO_PLAY_MATCH', matchId: m2Id });
+    assert.equal(spectatorConn.messages.filter((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED').length, 0);
+    defaultRoom.handleMessage(makeSender(uidM2B), { type: 'AUTO_PLAY_MATCH', matchId: m2Id });
+    const autoDone = spectatorConn.messages.find((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m2Id) as any;
+    assert.ok(autoDone);
+    assert.equal(autoDone.autoPlayed, true);
+    // Other 4 parallel matches remained untouched (no bulk override)
+    assert.equal(spectatorConn.messages.filter((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED').length, 1);
+
+    // Measure exact serialized wire sizes across 10 teams / 5 parallel matches (play 3 overs on Match 1 too)
+    for (let o = 0; o < 2; o++) {
+      const curTurn = defaultRoom.state.activeMatches![m1Id].turnId;
+      defaultRoom.handleMessage(makeSender(batUid), {
+        type: 'SUBMIT_BATTING_TACTIC',
+        matchId: m1Id,
+        turnId: curTurn,
+        tactic: 'Drive',
+      });
+      defaultRoom.handleMessage(makeSender(bowlUid), {
+        type: 'SUBMIT_BOWLING_PLAN',
+        matchId: m1Id,
+        turnId: curTurn,
+        bowlerId: bowlXi[6].id,
+        placement: 'Balanced',
+      });
+      if (defaultRoom.state.activeMatches![m1Id].turnState === 'BATTER_LOCK') {
+        const nextBatTurn = defaultRoom.state.activeMatches![m1Id].turnId;
+        const nextBatId = defaultRoom.state.activeMatches![m1Id].innings1!.unusedBatterIds[0];
+        defaultRoom.handleMessage(makeSender(batUid), {
+          type: 'SUBMIT_NEXT_BATTER',
+          matchId: m1Id,
+          turnId: nextBatTurn,
+          playerId: nextBatId,
+        });
+      }
+    }
+
+    const latestOverResMsg = spectatorConn.messages.filter((m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1Id).slice(-1)[0] as any;
+    const fullM1State = defaultRoom.state.activeMatches![m1Id];
+
+    const snapshotOnJoinBytes = Buffer.byteLength(
+      JSON.stringify({
+        type: 'ROOM_STATE_SNAPSHOT',
+        state: compactRoomStateForWire(defaultRoom.state),
+        seq: 100,
+      }),
+      'utf8'
+    );
+    const turnStartedBytes = Buffer.byteLength(JSON.stringify(startedMsg), 'utf8');
+    const matchStartedBytes = Buffer.byteLength(JSON.stringify(matchStartedMsg), 'utf8');
+    const fullMatchNowBytes = Buffer.byteLength(JSON.stringify({ type: 'MATCH_STARTED', matchId: m1Id, match: fullM1State }), 'utf8');
+    const turnLockBytes = Buffer.byteLength(lockMsgStr, 'utf8');
+    const overDeltaBytes = Buffer.byteLength(JSON.stringify(latestOverResMsg), 'utf8');
+    console.log(
+      `[10-TEAM 5-MATCH SIZES] TOURNAMENT_STARTED=${turnStartedBytes}B, MATCH_STARTED=${matchStartedBytes}B, FULL_MATCH_MID=${fullMatchNowBytes}B, MATCH_TURN_LOCKED=${turnLockBytes}B, MATCH_OVER_RESULT=${overDeltaBytes}B, RESYNC_SNAPSHOT=${snapshotOnJoinBytes}B`
+    );
+    assert.ok(overDeltaBytes < fullMatchNowBytes, `Expected delta (${overDeltaBytes}B) < full match (${fullMatchNowBytes}B)`);
+    assert.ok(overDeltaBytes * 3 < snapshotOnJoinBytes, 'Over delta must stay far smaller than 10-team resync snapshot');
+
+    // Host alone CAN auto-play an active match when one captain disconnects
+    const m3Id = activeIds[2];
+    const m3 = defaultRoom.state.activeMatches![m3Id];
+    const discUid = `u${IPL_TEAM_CODES.indexOf(m3.teamBCode as any)}`;
+    const discConn = conns[m3.teamBCode];
+    defaultRoom.state.participants[discUid].connected = false;
+    (defaultRoom as any).connections.delete(discUid);
+    if (discUid !== 'u0') {
+      defaultRoom.handleMessage(makeSender('u0'), { type: 'AUTO_PLAY_MATCH', matchId: m3Id });
+      assert.ok(
+        spectatorConn.messages.some((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m3Id && m.autoPlayed)
+      );
+    } else {
+      discConn.messages.length = 0;
+    }
+
+    // B) Short-timer room verifies automatic 60s->timeout default XI prep, 15s->timeout over lock, and 10s next-batter lock + parity
+    const fastTrnRoom = manager.createRoom(
+      'h1',
+      'XI-FST1',
+      { startingPurseCr: 200, bidTimerSeconds: 15, minSquadSize: 11, maxSquadSize: 18, maxOverseas: 8 },
+      { celebrationDelayMs: 0, revealDelayMs: 0, xiPrepSeconds: 0.05, matchTurnSeconds: 0.05, nextBatterSeconds: 0.05 }
+    );
+    const cH = connectUser(fastTrnRoom, 'h1', 'FastHost');
+    fastTrnRoom.handleMessage(makeSender('h1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    connectUser(fastTrnRoom, 'h2', 'FastTwo');
+    fastTrnRoom.handleMessage(makeSender('h2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    const fastSpec = connectUser(fastTrnRoom, 'fspec', 'FastSpec');
+
+    // Capture join snapshot of FastSpec BEFORE START_AUCTION, then replay EVERY subsequent event!
+    let evState: RoomState | null = applyRoomServerEvent(
+      null,
+      fastSpec.messages.find((m) => m.type === 'ROOM_STATE_SNAPSHOT')!
+    );
+    const replayFromIdx = fastSpec.messages.length;
+
+    fastTrnRoom.handleMessage(makeSender('h1'), { type: 'START_AUCTION' });
+    fastTrnRoom.state.teamRosters.CSK.players = [keepers[0], ...domesticNonWk.slice(0, 10)].map((player) => ({
+      player,
+      priceLakhs: 20,
+    }));
+    fastTrnRoom.state.teamRosters.MI.players = [keepers[1], ...domesticNonWk.slice(10, 20)].map((player) => ({
+      player,
+      priceLakhs: 20,
+    }));
+
+    fastTrnRoom.endAuction();
+    fastTrnRoom.handleMessage(makeSender('h1'), { type: 'START_TOURNAMENT' });
+    assert.ok(fastSpec.messages.slice(replayFromIdx).some((m) => m.type === 'TOURNAMENT_STARTED'));
+
+    // Wait for XI prep timeout -> Match starts -> wait for multiple over timeouts
+    await new Promise((r) => setTimeout(r, 250));
+    const fm1 = fastSpec.messages.find((m) => m.type === 'MATCH_STARTED') as any;
+    assert.ok(fm1, 'XI prep timer expiration should auto-pick optimal XIs and start match');
+    const overDeltas = fastSpec.messages.filter((m) => m.type === 'MATCH_OVER_RESULT');
+    assert.ok(overDeltas.length >= 2, 'Over lock timer expiration should simulate overs with AI defaults');
+
+    // Replay all broadcast events through applyRoomServerEvent and verify parity with snapshot
+    fastTrnRoom.handleMessage(makeSender('h1'), { type: 'PAUSE_TOURNAMENT' });
+    for (let i = replayFromIdx; i < fastSpec.messages.length; i++) {
+      evState = applyRoomServerEvent(evState, fastSpec.messages[i]);
+    }
+
+    const hydratedEvent = hydrateWireRoomState(evState);
+    const hydratedSnap = hydrateWireRoomState(compactRoomStateForWire(fastTrnRoom.state));
+    assert.deepEqual(hydratedEvent, hydratedSnap, 'Event-driven tournament state must match reconnect snapshot');
+
+    // Sequence numbering stays monotonic during tournament
+    const seqs = fastSpec.messages.slice(replayFromIdx).map((m) => (m as any).seq).filter((s) => typeof s === 'number');
+    for (let i = 1; i < seqs.length; i++) {
+      assert.ok(seqs[i] > seqs[i - 1], 'Tournament events must preserve monotonic seq numbering');
+    }
   });
 });
