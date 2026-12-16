@@ -150,8 +150,16 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
   }
 
   switch (parsed.type) {
-    case 'HEARTBEAT':
+    case 'HEARTBEAT': {
+      const clientSentAt =
+        typeof parsed.clientSentAt === 'number' && Number.isFinite(parsed.clientSentAt)
+          ? parsed.clientSentAt
+          : undefined;
+      return { ok: true, data: clientSentAt !== undefined ? { type: 'HEARTBEAT', clientSentAt } : { type: 'HEARTBEAT' } };
+    }
+
     case 'LEAVE_ROOM':
+    case 'REQUEST_RESYNC':
     case 'UNCLAIM_TEAM':
     case 'TOGGLE_READY':
     case 'START_AUCTION':

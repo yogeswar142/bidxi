@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Player,
   RoomState,
@@ -18,6 +18,7 @@ import { formatPriceLakhs, IPL_TEAM_COLORS, IPL_TEAM_FULL_NAMES, getReadableTeam
 import { AuthenticatedUser, isRunningInDiscord } from '../discord/sdk';
 import { RoomClient } from '../ws/roomClient';
 import { audioManager } from '../utils/audioManager';
+import { logClientPaintTiming } from '../utils/syncDebug';
 import {
   IconAlert,
   IconBalance,
@@ -100,20 +101,41 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   }, [players]);
 
   const currentLot = roomState?.currentLot;
-  const currentPlayer = isMultiplayer && currentLot
-    ? currentLot.player
+  const lastRevealedLotRef = useRef<NonNullable<RoomState['currentLot']> | null>(null);
+  const estimatedServerNow = nowMs + (roomClient?.getClockOffsetMs() ?? 0);
+
+  const isPreReveal = Boolean(
+    isMultiplayer &&
+      !roomState?.isPaused &&
+      currentLot?.status === 'BIDDING' &&
+      currentLot?.revealAt &&
+      estimatedServerNow < currentLot.revealAt
+  );
+
+  if (isMultiplayer && currentLot && !isPreReveal) {
+    lastRevealedLotRef.current = currentLot;
+  } else if (!isMultiplayer) {
+    lastRevealedLotRef.current = null;
+  }
+
+  // While pre-reveal is active (< revealAt), keep previous lot on stage if one exists (or mask Lot 1)
+  const displayLot = isPreReveal && lastRevealedLotRef.current ? lastRevealedLotRef.current : currentLot;
+  const isWaitingFirstReveal = isPreReveal && !lastRevealedLotRef.current;
+
+  const currentPlayer = isMultiplayer && displayLot
+    ? displayLot.player
     : practiceLots[soloIndex] || players[0];
 
-  const currentBidLakhs = isMultiplayer && currentLot
-    ? currentLot.highestBidLakhs
+  const currentBidLakhs = isMultiplayer && displayLot
+    ? displayLot.highestBidLakhs
     : soloBidLakhs ?? currentPlayer?.auction?.basePriceLakhs ?? 200;
 
-  const highestBidderTeam = isMultiplayer && currentLot
-    ? currentLot.highestBidderTeam
+  const highestBidderTeam = isMultiplayer && displayLot
+    ? displayLot.highestBidderTeam
     : soloBidderTeam;
 
-  const highestBidderUsername = isMultiplayer && currentLot
-    ? currentLot.highestBidderName
+  const highestBidderUsername = isMultiplayer && displayLot
+    ? displayLot.highestBidderName
     : soloBidderUsername;
 
   const highestBidderName = highestBidderTeam
@@ -124,26 +146,61 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     ? (roomState?.isPaused
         ? currentLot.timerRemaining
         : currentLot.lotEndsAt
-          ? Math.max(0, Math.ceil((currentLot.lotEndsAt - nowMs) / 1000))
+          ? (() => {
+              const effNow = currentLot.revealAt
+                ? Math.max(estimatedServerNow, currentLot.revealAt)
+                : estimatedServerNow;
+              return Math.max(0, Math.ceil((currentLot.lotEndsAt - effNow) / 1000));
+            })()
           : currentLot.timerRemaining)
     : soloTimer;
 
-  const lotStatus = isMultiplayer && currentLot
-    ? currentLot.status
+  const setVotingSecondsRemaining =
+    isMultiplayer && roomState?.setVotingState
+      ? roomState.setVotingState.votingEndsAt
+        ? Math.max(0, Math.ceil((roomState.setVotingState.votingEndsAt - estimatedServerNow) / 1000))
+        : roomState.setVotingState.timerRemaining
+      : 0;
+
+  const lotStatus = isMultiplayer && displayLot
+    ? displayLot.status
     : soloStatus;
 
-  const lotNumber = isMultiplayer && currentLot
-    ? currentLot.lotNumber
+  const lotNumber = isMultiplayer && displayLot
+    ? displayLot.lotNumber
     : soloIndex + 1;
 
+  const isSetVotingActive = Boolean(isMultiplayer && roomState?.setVotingState?.status === 'VOTING');
+
   useEffect(() => {
-    if (!isMultiplayer || roomState?.isPaused || lotStatus !== 'BIDDING' || !currentLot?.lotEndsAt) {
+    if (!isPreReveal || !currentLot?.revealAt) return;
+    const delayMs = Math.max(0, currentLot.revealAt - (Date.now() + (roomClient?.getClockOffsetMs() ?? 0)));
+    const revealTimer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, delayMs + 2);
+    return () => clearTimeout(revealTimer);
+  }, [isPreReveal, currentLot?.revealAt, roomClient]);
+
+  useEffect(() => {
+    const shouldTickLot = Boolean(isMultiplayer && !roomState?.isPaused && currentLot?.status === 'BIDDING' && currentLot?.lotEndsAt);
+    const shouldTickVote = Boolean(isSetVotingActive && roomState?.setVotingState?.votingEndsAt);
+    if (!shouldTickLot && !shouldTickVote) {
       return;
     }
     setNowMs(Date.now());
     const tick = setInterval(() => setNowMs(Date.now()), 250);
     return () => clearInterval(tick);
-  }, [isMultiplayer, roomState?.isPaused, lotStatus, currentLot?.lotEndsAt]);
+  }, [isMultiplayer, roomState?.isPaused, currentLot?.status, currentLot?.lotEndsAt, isSetVotingActive, roomState?.setVotingState?.votingEndsAt]);
+
+  useEffect(() => {
+    if (!isMultiplayer || !currentPlayer || isPreReveal) return;
+    logClientPaintTiming({
+      lotNumber,
+      playerId: currentPlayer.id,
+      status: lotStatus,
+      clockOffsetMs: roomClient?.getClockOffsetMs() ?? 0,
+    });
+  }, [isMultiplayer, lotNumber, currentPlayer?.id, lotStatus, currentBidLakhs, isPreReveal, roomClient]);
 
   // Determine user's claimed team
   const myTeamCode = useMemo(() => {
@@ -550,6 +607,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   const isBidBlockedByState =
     isSold ||
     isUnsold ||
+    isPreReveal ||
     (isMultiplayer &&
       (!myTeamCode ||
         isSpectator ||
@@ -1014,7 +1072,11 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               }
               aria-hidden="true"
             />
-            <div key={currentPlayer.id} className={styles.podiumCardEntrance}>
+            <div
+              key={currentPlayer.id}
+              className={styles.podiumCardEntrance}
+              style={isWaitingFirstReveal ? { opacity: 0, pointerEvents: 'none' } : undefined}
+            >
               <PlayerCard
                 player={currentPlayer}
                 isSold={isSold}
@@ -1724,7 +1786,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               <div className={styles.setVotingBadge}>
                 <IconVote size={13} />
                 <span>
-                  INTER-SET VOTE · {roomState.setVotingState.status === 'VOTING' ? `${roomState.setVotingState.timerRemaining}s REMAINING` : 'RESOLVED'}
+                  INTER-SET VOTE · {roomState.setVotingState.status === 'VOTING' ? `${setVotingSecondsRemaining}s REMAINING` : 'RESOLVED'}
                 </span>
               </div>
               <h2 className={styles.setVotingTitle}>

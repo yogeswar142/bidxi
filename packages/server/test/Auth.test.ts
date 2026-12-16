@@ -20,6 +20,9 @@ import {
   isMongoConfigured,
 } from '../src/db/mongo.js';
 
+const TEST_MONGO_DB = process.env.MONGODB_TEST_DB?.trim() || 'bidxi_test';
+process.env.MONGODB_DB = TEST_MONGO_DB;
+
 const TEST_JWT_SECRET = 'bidxi-phase3-unit-test-secret-0123456789';
 
 function httpRequest(
@@ -651,7 +654,7 @@ describe('Phase 3: Authentication, Session Tokens, Discord Verification & DB Saf
 
   if (isMongoConfigured()) {
     test(
-      'MongoDB bidxi_dev creates required unique & TTL indexes, rejects case-insensitive/concurrent duplicates, and expires short-TTL guest',
+      'MongoDB test database creates required unique & TTL indexes, rejects case-insensitive/concurrent duplicates, and expires short-TTL guest',
       { timeout: 90_000 },
       async () => {
         assertSafeTestDatabase(getConfiguredMongoDbName());

@@ -7,6 +7,10 @@ import {
   ServerMessage,
   MIN_PLAYER_BASE_PRICE_LAKHS,
   ROOM_CONFIG_LIMITS,
+  hydrateWireRoomState,
+  applyRoomServerEvent,
+  fromWirePlayerRef,
+  RoomState,
 } from '@ipl-mock-auction/shared';
 import { RoomManager, RoomConnection, MemoryRoom } from '../src/rooms/RoomManager.js';
 import { VerifiedSender } from '../src/auth/connectionIdentity.js';
@@ -410,7 +414,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
         maxOverseas: 1,
         bidTimerSeconds: 15,
       },
-      { celebrationDelayMs: 0 }
+      { celebrationDelayMs: 0, revealDelayMs: 0 }
     );
 
     const hConn = connectUser(room, 'host-1', 'Host');
@@ -553,7 +557,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       'host-1',
       'XI-AFK1',
       { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 10, maxSquadSize: 10, maxOverseas: 4 },
-      { uncontestedSkipGraceMs: 45, lotAfkGraceMs: 45, celebrationDelayMs: 0 }
+      { uncontestedSkipGraceMs: 45, lotAfkGraceMs: 45, celebrationDelayMs: 0, revealDelayMs: 0 }
     );
     const hConn = connectUser(room, 'host-1', 'Host');
     room.handleMessage(makeSender('host-1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
@@ -688,13 +692,23 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       assert.equal((deniedMsg as any).code, 'HOST_ONLY');
 
       hostWs.send({ type: 'START_AUCTION' });
-      const snapStart = await hostWs.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
-      assert.equal(snapStart.type, 'ROOM_STATE_SNAPSHOT');
-      const lot1 = snapStart.state.currentLot!;
-      const base = lot1.player.auction.basePriceLakhs;
+      const lotStartMsg = await hostWs.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 1) as any;
+      assert.equal(lotStartMsg.type, 'LOT_STARTED');
+      const lot1Player = fromWirePlayerRef(lotStartMsg as any)!;
+      assert.ok(lot1Player);
+      const base = lot1Player.auction.basePriceLakhs;
+
+      // Early bid before revealAt is rejected; bid after revealAt succeeds
+      assert.ok(typeof lotStartMsg.revealAt === 'number');
+      hostWs.send({ type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
+      const earlyReject = await hostWs.nextMessage((m) => m.type === 'BID_REJECTED');
+      assert.equal((earlyReject as any).code, 'LOT_NOT_REVEALED');
+
+      const waitMs = Math.max(0, lotStartMsg.revealAt - Date.now() + 25);
+      await new Promise((r) => setTimeout(r, waitMs));
 
       // Host places valid opening bid at base; even if guest disconnects briefly (refresh mid-lot), host cannot hammer unilaterally via FORCE_SKIP_LOT
-      hostWs.send({ type: 'PLACE_BID', amountLakhs: base, lotNumber: lot1.lotNumber });
+      hostWs.send({ type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
       await hostWs.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
       await guestWs.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
 
@@ -713,11 +727,8 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       assert.equal(soldHost.type, 'LOT_SOLD');
       assert.equal(soldGuest.type, 'LOT_SOLD');
       assert.equal((soldHost as any).winnerId, hostId);
-
-      const afterSnap = await hostWs.nextMessage(
-        (m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.teamRosters['CSK'].players.length === 1
-      );
-      assert.equal((afterSnap as any).state.teamRosters['CSK'].purseRemainingLakhs, 10000 - base);
+      assert.equal((soldHost as any).winnerTeam, 'CSK');
+      assert.equal((soldHost as any).purseRemainingLakhs, 10000 - base);
 
       // Verify /api/user/active-match uses verified token identity (guest's active auction)
       const matchRes = await httpRequest(httpServer, 'GET', '/api/user/active-match', undefined, guestToken);
@@ -790,5 +801,262 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       if (prevToken === undefined) delete process.env.DISCORD_BOT_TOKEN;
       else process.env.DISCORD_BOT_TOKEN = prevToken;
     }
+  });
+
+  test('HEARTBEAT replies with HEARTBEAT_ACK echoing clientSentAt and serverTime', () => {
+    const room = manager.createRoom('host-hb', 'XI-HB01');
+    const conn = connectUser(room, 'host-hb', 'HostHB');
+    conn.messages.length = 0;
+
+    room.handleMessage(makeSender('host-hb'), { type: 'HEARTBEAT', clientSentAt: 123456789 });
+    const ack = conn.messages.find((m) => m.type === 'HEARTBEAT_ACK') as Extract<ServerMessage, { type: 'HEARTBEAT_ACK' }> | undefined;
+    assert.ok(ack);
+    assert.equal(ack.clientSentAt, 123456789);
+    assert.equal(typeof ack.serverTime, 'number');
+  });
+
+  test('event-only client produces identical RoomState to a reconnecting snapshot client across lots, skips, sets, and completion', async () => {
+    const room = manager.createRoom(
+      'u1',
+      'XI-PAR1',
+      { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 18, maxSquadSize: 25, maxOverseas: 8 },
+      { celebrationDelayMs: 0, setVotingResolveDelayMs: 0, revealDelayMs: 0 }
+    );
+    const conn1 = connectUser(room, 'u1', 'User1');
+    const conn2 = connectUser(room, 'u2', 'User2');
+
+    let eventClientState: RoomState | null = null;
+    let processedCount = 0;
+    const drainEvents = () => {
+      while (processedCount < conn1.messages.length) {
+        const msg = conn1.messages[processedCount++];
+        eventClientState = applyRoomServerEvent(eventClientState, msg);
+      }
+    };
+
+    drainEvents();
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    drainEvents();
+
+    // Verify no ROOM_STATE_SNAPSHOT was broadcast during START_AUCTION (only initial JOIN_ROOM snapshot existed)
+    const snapshotsAfterJoin = conn1.messages.slice(2).filter((m) => m.type === 'ROOM_STATE_SNAPSHOT');
+    assert.equal(snapshotsAfterJoin.length, 0);
+
+    // Lot 1: u1 bids, u2 skips -> SOLD
+    const lot1Base = room.state.currentLot!.player.auction.basePriceLakhs;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: 1 });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'VOTE_SKIP' });
+    drainEvents();
+
+    // Wait for Lot 2 start
+    await new Promise((r) => setTimeout(r, 15));
+    drainEvents();
+
+    // Lot 2: both skip -> UNSOLD
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'VOTE_SKIP' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'VOTE_SKIP' });
+    drainEvents();
+
+    await new Promise((r) => setTimeout(r, 15));
+    drainEvents();
+
+    // Lot 3: u2 bids, u1 queues next set -> compare eventClientState against a fresh reconnecting snapshot client!
+    const lot3Base = room.state.currentLot!.player.auction.basePriceLakhs;
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'PLACE_BID', amountLakhs: lot3Base, lotNumber: 3 });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'SELECT_NEXT_SET', setCode: 'BAT' });
+    drainEvents();
+
+    // Confirm zero live snapshots were sent after initial join
+    assert.equal(conn1.messages.filter((m) => m.type === 'ROOM_STATE_SNAPSHOT').length, 1);
+
+    // Reconnect a spectator/observer to receive authoritative snapshot
+    const snapConn = createMockConn('u3');
+    room.addConnection('u3', snapConn);
+    room.handleMessage(makeSender('u3', 'User3'), { type: 'JOIN_ROOM', roomCode: 'XI-PAR1', user: { id: 'u3', username: 'User3' } });
+    drainEvents();
+
+    const rawSnapMsg = snapConn.messages.find((m) => m.type === 'ROOM_STATE_SNAPSHOT')!;
+    const snapshotClientState = applyRoomServerEvent(null, rawSnapMsg);
+
+    assert.deepEqual(eventClientState, snapshotClientState);
+
+    // Complete auction and verify final parity
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'END_AUCTION' });
+    drainEvents();
+
+    const snapConn2 = createMockConn('u3');
+    room.addConnection('u3', snapConn2);
+    room.handleMessage(makeSender('u3', 'User3'), { type: 'JOIN_ROOM', roomCode: 'XI-PAR1', user: { id: 'u3', username: 'User3' } });
+    const finalSnapMsg = snapConn2.messages.find((m) => m.type === 'ROOM_STATE_SNAPSHOT')!;
+    const finalSnapshotState = applyRoomServerEvent(null, finalSnapMsg);
+
+    assert.deepEqual(eventClientState, finalSnapshotState);
+  });
+
+  test('numbers every room broadcast sequentially and serves REQUEST_RESYNC snapshot at current seq', () => {
+    const room = manager.createRoom('u1', 'XI-SEQ1');
+    const c1 = connectUser(room, 'u1', 'User1');
+    const c2 = connectUser(room, 'u2', 'User2');
+    c1.messages.length = 0;
+
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+
+    const seqs = c1.messages
+      .map((m) => (m as any).seq)
+      .filter((s): s is number => typeof s === 'number');
+    assert.ok(seqs.length >= 6);
+    for (let i = 1; i < seqs.length; i++) {
+      assert.equal(seqs[i], seqs[i - 1] + 1);
+    }
+
+    // Unicast HEARTBEAT_ACK does not carry/increment room seq
+    const beforeLen = c1.messages.length;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'HEARTBEAT', clientSentAt: 500 });
+    assert.equal((c1.messages[beforeLen] as any).seq, undefined);
+
+    // REQUEST_RESYNC returns compacted snapshot stamped at latest seq without advancing room seq
+    const latestSeq = seqs[seqs.length - 1];
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'REQUEST_RESYNC' });
+    const resyncSnap = c1.messages[c1.messages.length - 1] as any;
+    assert.equal(resyncSnap.type, 'ROOM_STATE_SNAPSHOT');
+    assert.equal(resyncSnap.seq, latestSeq);
+
+    // Next broadcast increments to latestSeq + 1
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'VOTE_SKIP' });
+    const nextMsg = c1.messages[c1.messages.length - 1] as any;
+    assert.equal(nextMsg.seq, latestSeq + 1);
+  });
+
+  test('scheduled reveal (500ms) rejects early bids and handles pause, resume, and reconnect', async () => {
+    const room = manager.createRoom(
+      'u1',
+      'XI-REV1',
+      { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 18, maxSquadSize: 25, maxOverseas: 8 },
+      { revealDelayMs: 120, celebrationDelayMs: 0 }
+    );
+    const c1 = connectUser(room, 'u1', 'User1');
+    const c2 = connectUser(room, 'u2', 'User2');
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    c1.messages.length = 0;
+
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    const lotStart = c1.messages.find((m) => m.type === 'LOT_STARTED') as any;
+    assert.ok(lotStart);
+    assert.ok(typeof lotStart.revealAt === 'number');
+    assert.equal(lotStart.lotEndsAt, lotStart.revealAt + 15_000);
+
+    // Bid before revealAt rejected
+    const base = room.state.currentLot!.player.auction.basePriceLakhs;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
+    const rejectMsg = c1.messages.find((m) => m.type === 'BID_REJECTED') as any;
+    assert.equal(rejectMsg?.code, 'LOT_NOT_REVEALED');
+
+    // Pause before revealAt preserves remaining reveal window and full bid timer
+    await new Promise((r) => setTimeout(r, 30));
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PAUSE_AUCTION' });
+    assert.equal(room.state.isPaused, true);
+    assert.equal(room.state.pausedRemainingMs, 15_000);
+    assert.equal(room.state.currentLot!.revealAt, null);
+
+    // Resume restores future revealAt (~90ms left) + full 15s timer
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESUME_AUCTION' });
+    assert.equal(room.state.isPaused, false);
+    const resumedRevealAt = room.state.currentLot!.revealAt!;
+    assert.ok(resumedRevealAt > Date.now() + 20);
+    assert.equal(room.state.currentLot!.lotEndsAt, resumedRevealAt + 15_000);
+
+    // Reconnect before revealAt receives revealAt in ROOM_STATE_SNAPSHOT
+    const c3 = createMockConn('u3');
+    room.addConnection('u3', c3);
+    room.handleMessage(makeSender('u3', 'User3'), { type: 'JOIN_ROOM', roomCode: 'XI-REV1', user: { id: 'u3', username: 'User3' } });
+    const snap = c3.messages.find((m) => m.type === 'ROOM_STATE_SNAPSHOT') as any;
+    assert.equal(snap.state.currentLot.revealAt, resumedRevealAt);
+
+    // Wait past resumedRevealAt -> bid now succeeds!
+    await new Promise((r) => setTimeout(r, Math.max(0, resumedRevealAt - Date.now() + 25)));
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
+    assert.equal(room.state.currentLot!.highestBidderTeam, 'CSK');
+  });
+
+  test('removes 1-second timer broadcasts and cancels/resets exact expiry timeout on bid, pause, reset, and end', async () => {
+    const room = manager.createRoom(
+      'u1',
+      'XI-TMR1',
+      { startingPurseCr: 100, bidTimerSeconds: 5, minSquadSize: 18, maxSquadSize: 25, maxOverseas: 8 },
+      { revealDelayMs: 0, celebrationDelayMs: 0 }
+    );
+    const c1 = connectUser(room, 'u1', 'User1');
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    c1.messages.length = 0;
+
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    const base = room.state.currentLot!.player.auction.basePriceLakhs;
+
+    // Wait 1200ms with bidTimerSeconds=5 -> should emit ZERO 1s BID_UPDATE timer ticks!
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(c1.messages.filter((m) => m.type === 'BID_UPDATE').length, 0);
+    assert.equal(room.state.currentLot!.lotNumber, 1);
+
+    // Pause -> set short remaining resume window (1000ms floor) -> bid at 400ms cancels 1s expiry and resets to 5s!
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PAUSE_AUCTION' });
+    room.state.pausedRemainingMs = 1000;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESUME_AUCTION' });
+
+    await new Promise((r) => setTimeout(r, 300));
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
+
+    // Wait past the old 1000ms resume deadline -> bid reset kept Lot 1 alive in BIDDING!
+    await new Promise((r) => setTimeout(r, 850));
+    assert.equal(room.state.currentLot!.lotNumber, 1);
+    assert.equal(room.state.currentLot!.status, 'BIDDING');
+
+    // Pause cancels active timeout -> Lot 1 does not finalize
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PAUSE_AUCTION' });
+    assert.equal(room.state.isPaused, true);
+
+    // Resume with 1s remaining and let exact timeout fire -> Lot 1 auto-finalizes SOLD!
+    room.state.pausedRemainingMs = 1000;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESUME_AUCTION' });
+    await new Promise((r) => setTimeout(r, 1150));
+    assert.equal(room.state.soldLog.length, 1);
+    assert.equal(room.state.soldLog[0].status, 'SOLD');
+
+    // Reset and End cancel any active timers cleanly
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESET_AUCTION' });
+    assert.equal(room.state.phase, 'LOBBY');
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'END_AUCTION' });
+    assert.equal(room.state.phase, 'COMPLETED');
+  });
+
+  test('broadcast serializes JSON once and delivers identical raw frame via sendRaw to all sockets', () => {
+    const room = manager.createRoom('u1', 'XI-RAW1');
+    const raw1: string[] = [];
+    const raw2: string[] = [];
+    room.addConnection('u1', { userId: 'u1', send: () => {}, sendRaw: (r) => raw1.push(r) });
+    room.addConnection('u2', { userId: 'u2', send: () => {}, sendRaw: (r) => raw2.push(r) });
+
+    const origStringify = JSON.stringify;
+    let stringifyCalls = 0;
+    (JSON as any).stringify = (...args: any[]) => {
+      stringifyCalls += 1;
+      return origStringify.apply(JSON, args as any);
+    };
+
+    try {
+      room.broadcast({ type: 'NEXT_SET_QUEUED', setCode: 'BAT' });
+    } finally {
+      (JSON as any).stringify = origStringify;
+    }
+
+    assert.equal(stringifyCalls, 1);
+    assert.equal(raw1.length, 1);
+    assert.equal(raw2.length, 1);
+    assert.equal(raw1[0], raw2[0]);
   });
 });

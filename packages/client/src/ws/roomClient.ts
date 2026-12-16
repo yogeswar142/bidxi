@@ -1,6 +1,17 @@
-import { ClientMessage, ServerMessage, RoomState, AuctionConfig } from '@ipl-mock-auction/shared';
+import {
+  ClientMessage,
+  ServerMessage,
+  RoomState,
+  AuctionConfig,
+  ClockSyncTracker,
+  RoomSequenceTracker,
+  applyRoomServerEvent,
+  computeReconnectDelayMs,
+  hydrateWireTeamRosters,
+} from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
 import { getActiveSessionToken } from '../auth/authClient';
+import { recordClientMessageReceive } from '../utils/syncDebug';
 
 export interface RoomClientCallbacks {
   onStateUpdate: (state: RoomState) => void;
@@ -31,8 +42,23 @@ export class RoomClient {
   private initialConfig?: Partial<AuctionConfig>;
   private reconnectTimer: any = null;
   private heartbeatTimer: any = null;
+  private syncBurstTimers: Array<ReturnType<typeof setTimeout>> = [];
   private isExplicitlyClosed = false;
   private currentLotNumber: number | null = null;
+  private clockSync = new ClockSyncTracker();
+  private hasInitialSync = false;
+  private localState: RoomState | null = null;
+  private seqTracker = new RoomSequenceTracker();
+  private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+
+  public getClockOffsetMs(): number {
+    return this.clockSync.getOffsetMs();
+  }
+
+  public getServerNow(localNow = Date.now()): number {
+    return this.clockSync.getServerNow(localNow);
+  }
 
   constructor(
     roomCode: string,
@@ -48,6 +74,11 @@ export class RoomClient {
 
   public connect() {
     this.isExplicitlyClosed = false;
+    this.seqTracker.reset();
+    if (this.resyncTimer) {
+      clearTimeout(this.resyncTimer);
+      this.resyncTimer = null;
+    }
 
     const configuredApiUrl = !isRunningInDiscord
       ? import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '')
@@ -85,8 +116,24 @@ export class RoomClient {
 
       this.ws.onmessage = (event) => {
         try {
+          const receiveAtMs = Date.now();
+          const rawStr = typeof event.data === 'string' ? event.data : '';
+          const bytes = rawStr ? new TextEncoder().encode(rawStr).length : 0;
           const msg = JSON.parse(event.data) as ServerMessage;
-          this.handleServerMessage(msg);
+          recordClientMessageReceive({
+            type: msg.type,
+            bytes,
+            receiveAtMs,
+            serverTime: msg.serverTime,
+            clockOffsetMs: this.getClockOffsetMs(),
+            lotNumber:
+              msg.type === 'BID_UPDATE' || msg.type === 'LOT_STARTED' || msg.type === 'LOT_SOLD' || msg.type === 'LOT_UNSOLD'
+                ? msg.lotNumber
+                : msg.type === 'ROOM_STATE_SNAPSHOT'
+                ? msg.state.currentLot?.lotNumber
+                : undefined,
+          });
+          this.handleServerMessage(msg, receiveAtMs);
         } catch (e) {
           console.error('[WS CLIENT] Parse error:', e);
         }
@@ -192,7 +239,13 @@ export class RoomClient {
 
   public disconnect() {
     this.isExplicitlyClosed = true;
+    this.reconnectAttempt = 0;
     this.stopHeartbeat();
+    this.stopSyncBurst();
+    if (this.resyncTimer) {
+      clearTimeout(this.resyncTimer);
+      this.resyncTimer = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -203,9 +256,41 @@ export class RoomClient {
     }
   }
 
-  private handleServerMessage(msg: ServerMessage) {
+  private triggerResync() {
+    this.send({ type: 'REQUEST_RESYNC' });
+    if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.resyncTimer = setTimeout(() => {
+      this.resyncTimer = null;
+      this.seqTracker.clearResyncPending();
+    }, 2000);
+  }
+
+  private handleServerMessage(msg: ServerMessage, receiveAtMs = Date.now()) {
+    const msgSeq = typeof (msg as any).seq === 'number' ? ((msg as any).seq as number) : undefined;
+
+    if (msg.type === 'ROOM_STATE_SNAPSHOT') {
+      this.seqTracker.onSnapshot(msgSeq);
+      if (this.resyncTimer) {
+        clearTimeout(this.resyncTimer);
+        this.resyncTimer = null;
+      }
+    } else if (msgSeq !== undefined) {
+      const outcome = this.seqTracker.onEvent(msgSeq);
+      if (outcome === 'IGNORE_DUPLICATE') {
+        return;
+      }
+      if (outcome === 'GAP_DETECTED') {
+        this.triggerResync();
+        return;
+      }
+    }
+
     switch (msg.type) {
       case 'AUTH_OK':
+        this.reconnectAttempt = 0;
+        this.clockSync.reset();
+        this.hasInitialSync = false;
+        this.startSyncBurst();
         this.send({
           type: 'JOIN_ROOM',
           roomCode: this.roomCode,
@@ -216,70 +301,43 @@ export class RoomClient {
         this.startHeartbeat();
         break;
 
+      case 'HEARTBEAT_ACK':
+        if (typeof msg.clientSentAt === 'number') {
+          this.clockSync.recordSample({
+            clientSentAt: msg.clientSentAt,
+            clientRecvAt: receiveAtMs,
+            serverTime: msg.serverTime,
+            isHeartbeat: this.hasInitialSync,
+          });
+        }
+        break;
+
       case 'ROOM_STATE_SNAPSHOT':
-        this.currentLotNumber = msg.state.currentLot?.lotNumber ?? null;
-        this.callbacks.onStateUpdate(msg.state);
-        break;
-
       case 'PARTICIPANT_UPDATE':
-        this.callbacks.onStateUpdate({
-          participants: msg.participants,
-          teamAssignments: msg.teamAssignments,
-        } as any);
-        break;
-
+      case 'TEAM_CLAIMED':
+      case 'TEAM_UNCLAIMED':
       case 'HOST_CHANGED':
-        // Followed immediately by snapshot; keep hook ready
+      case 'SET_VOTING_STATE':
+      case 'NEXT_SET_QUEUED':
+      case 'LOT_STARTED':
+      case 'LOT_SOLD':
+      case 'LOT_UNSOLD': {
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.currentLotNumber = this.localState.currentLot?.lotNumber ?? null;
+          this.callbacks.onStateUpdate(this.localState);
+        }
         break;
+      }
 
       case 'BID_UPDATE':
         if (this.currentLotNumber && msg.lotNumber && msg.lotNumber !== this.currentLotNumber) {
           return;
         }
-        this.callbacks.onStateUpdate({
-          currentLot: {
-            highestBidLakhs: msg.highestBidLakhs,
-            highestBidderId: msg.highestBidderId,
-            highestBidderTeam: msg.highestBidderTeam,
-            highestBidderName: msg.highestBidderName,
-            timerRemaining: msg.timerRemaining,
-            lotEndsAt: msg.lotEndsAt,
-            skipVotes: msg.skipVotes,
-            totalLots: msg.totalLots,
-          },
-        } as any);
-        break;
-
-      case 'SET_VOTING_STATE':
-        this.callbacks.onStateUpdate({
-          setVotingState: msg.setVotingState,
-        } as any);
-        break;
-
-      case 'NEXT_SET_QUEUED':
-        this.callbacks.onStateUpdate({
-          queuedNextSet: msg.setCode,
-        } as any);
-        break;
-
-      case 'LOT_SOLD':
-        this.callbacks.onStateUpdate({
-          currentLot: {
-            status: 'SOLD',
-            highestBidderId: msg.winnerId,
-            highestBidLakhs: msg.priceLakhs,
-            lotEndsAt: null,
-          },
-        } as any);
-        break;
-
-      case 'LOT_UNSOLD':
-        this.callbacks.onStateUpdate({
-          currentLot: {
-            status: 'UNSOLD',
-            lotEndsAt: null,
-          },
-        } as any);
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
         break;
 
       case 'BID_REJECTED':
@@ -287,11 +345,23 @@ export class RoomClient {
         break;
 
       case 'AUCTION_STARTED':
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
         this.callbacks.onAuctionStarted?.();
         break;
 
       case 'AUCTION_COMPLETED':
-        this.callbacks.onAuctionCompleted?.(msg.summary);
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
+        this.callbacks.onAuctionCompleted?.(
+          msg.summary?.teamRosters
+            ? { ...msg.summary, teamRosters: hydrateWireTeamRosters(msg.summary.teamRosters) }
+            : msg.summary
+        );
         break;
 
       case 'ROOM_DISCARDED':
@@ -306,14 +376,36 @@ export class RoomClient {
     }
   }
 
+  private startSyncBurst() {
+    this.stopSyncBurst();
+    const offsets = [0, 100, 200, 300, 400];
+    offsets.forEach((delay, idx) => {
+      const t = setTimeout(() => {
+        if (idx === offsets.length - 1) {
+          this.hasInitialSync = true;
+        }
+        this.send({ type: 'HEARTBEAT', clientSentAt: Date.now() });
+      }, delay);
+      this.syncBurstTimers.push(t);
+    });
+  }
+
+  private stopSyncBurst() {
+    for (const t of this.syncBurstTimers) {
+      clearTimeout(t);
+    }
+    this.syncBurstTimers = [];
+  }
+
   private startHeartbeat() {
     this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      this.send({ type: 'HEARTBEAT' });
+      this.send({ type: 'HEARTBEAT', clientSentAt: Date.now() });
     }, 15000);
   }
 
   private stopHeartbeat() {
+    this.stopSyncBurst();
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -322,12 +414,14 @@ export class RoomClient {
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
+    const delayMs = computeReconnectDelayMs(this.reconnectAttempt, Math.random());
+    this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.isExplicitlyClosed) {
-        console.log(`[WS CLIENT] Attempting reconnect to ${this.roomCode}...`);
+        console.log(`[WS CLIENT] Attempting reconnect to ${this.roomCode} (attempt ${this.reconnectAttempt}, delay ${delayMs}ms)...`);
         this.connect();
       }
-    }, 2000);
+    }, delayMs);
   }
 }

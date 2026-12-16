@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { RoomManager, RoomConnection } from './rooms/RoomManager.js';
-import { ServerMessage, AuthUserProfile } from '@ipl-mock-auction/shared';
+import { ServerMessage, AuthUserProfile, compactRoomStateForWire } from '@ipl-mock-auction/shared';
 import {
   VerifiedSender,
   hasSensitiveAuthInUrl,
@@ -410,7 +410,7 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
           success: true,
           roomId: room.state.roomId,
           roomCode: room.state.roomCode,
-          state: room.state,
+          state: compactRoomStateForWire(room.state),
         });
       } catch (err: any) {
         sendJson(res, 409, { code: 'ROOM_CREATE_FAILED', error: err.message });
@@ -434,7 +434,7 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
             hasActiveMatch: true,
             roomCode: liveRoom.state.roomCode,
             phase: liveRoom.state.phase,
-            state: liveRoom.state,
+            state: compactRoomStateForWire(liveRoom.state),
           });
           return;
         }
@@ -446,7 +446,7 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
           hasActiveMatch: true,
           roomCode: ongoingRoom.state.roomCode,
           phase: ongoingRoom.state.phase,
-          state: ongoingRoom.state,
+          state: compactRoomStateForWire(ongoingRoom.state),
         });
         return;
       }
@@ -481,7 +481,7 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
         sendJson(res, 404, { code: 'ROOM_NOT_FOUND', error: 'Room not found' });
         return;
       }
-      sendJson(res, 200, { success: true, state: room.state });
+      sendJson(res, 200, { success: true, state: compactRoomStateForWire(room.state) });
       return;
     }
 
@@ -630,6 +630,11 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
       send: (msg: ServerMessage) => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify(msg));
+        }
+      },
+      sendRaw: (rawJson: string) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(rawJson);
         }
       },
       close: (code = 4000, reason = 'Closed') => {

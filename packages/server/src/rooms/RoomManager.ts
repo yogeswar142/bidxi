@@ -15,6 +15,9 @@ import {
   validateBidAmount,
   calculateMaxAllowedBidLakhs,
   evaluateRoomTeamRatings,
+  compactRoomStateForWire,
+  compactTeamRostersForWire,
+  toWirePlayerRef,
 } from '@ipl-mock-auction/shared';
 import { sendAuctionSummaryDMs } from '../discord/dmService.js';
 import { VerifiedSender, sanitizeAvatarUrl, sanitizeUsername } from '../auth/connectionIdentity.js';
@@ -29,6 +32,7 @@ import {
 export interface RoomConnection {
   userId: string;
   send: (msg: ServerMessage) => void;
+  sendRaw?: (rawJson: string) => void;
   close?: (code?: number, reason?: string) => void;
 }
 
@@ -40,6 +44,7 @@ export interface RoomLifecycleOptions {
   celebrationDelayMs?: number;
   setVotingDurationSec?: number;
   setVotingResolveDelayMs?: number;
+  revealDelayMs?: number;
   idleExpiryMs?: number;
 }
 
@@ -51,6 +56,7 @@ const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
   celebrationDelayMs: 3_000,
   setVotingDurationSec: 10,
   setVotingResolveDelayMs: 2_500,
+  revealDelayMs: 500,
   idleExpiryMs: 20 * 60 * 1000,
 };
 
@@ -86,6 +92,34 @@ function createInitialRosters(purseCr: number): Record<string, TeamRoster> {
   return rosters;
 }
 
+function isSyncDebugEnabled(): boolean {
+  const raw = process.env.DEBUG_SYNC;
+  return raw === '1' || raw === 'true';
+}
+
+function logServerSyncTiming(
+  roomCode: string,
+  scope: 'BROADCAST' | 'UNICAST',
+  msg: ServerMessage,
+  recipientCount: number,
+  preSerialized?: string
+) {
+  if (!isSyncDebugEnabled()) return;
+  const raw = preSerialized ?? JSON.stringify(msg);
+  const bytes = Buffer.byteLength(raw, 'utf8');
+  const lotNumber =
+    msg.type === 'BID_UPDATE' || msg.type === 'LOT_STARTED' || msg.type === 'LOT_SOLD' || msg.type === 'LOT_UNSOLD'
+      ? msg.lotNumber
+      : msg.type === 'ROOM_STATE_SNAPSHOT'
+      ? msg.state.currentLot?.lotNumber
+      : undefined;
+  console.log(
+    `[SYNC_TIMING][SERVER_${scope}] room=${roomCode} type=${msg.type} bytes=${bytes} recipients=${recipientCount} serverTime=${msg.serverTime ?? ''}${
+      lotNumber !== undefined ? ` lot=${lotNumber}` : ''
+    }`
+  );
+}
+
 export class MemoryRoom {
   public state: RoomState;
   public lastActivityAt: number = Date.now();
@@ -94,9 +128,9 @@ export class MemoryRoom {
   public finishedAt: Date | null = null;
 
   private connections: Map<string, RoomConnection> = new Map();
-  private timerInterval: ReturnType<typeof setInterval> | null = null;
+  private lotExpiryTimeout: ReturnType<typeof setTimeout> | null = null;
   private lotTransitionTimeout: ReturnType<typeof setTimeout> | null = null;
-  private setVotingTimerInterval: ReturnType<typeof setInterval> | null = null;
+  private setVotingExpiryTimeout: ReturnType<typeof setTimeout> | null = null;
   private setVotingResolveTimeout: ReturnType<typeof setTimeout> | null = null;
   private lobbyGraceTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private hostMigrationGraceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,10 +138,12 @@ export class MemoryRoom {
   private explicitlyLeftUsers: Set<string> = new Set();
   private actedInCurrentLot: Set<string> = new Set();
   private lotStartedAt: number = Date.now();
+  private pausedRevealRemainingMs: number | null = null;
   private auctionLots: Player[] = [];
   private options: Required<RoomLifecycleOptions>;
   private isDisposed = false;
   private persistence: RoomPersistenceQueue | null = null;
+  private eventSeq = 0;
 
   constructor(
     roomId: string,
@@ -456,22 +492,29 @@ export class MemoryRoom {
       newHostId: nextHost.userId,
       newHostUsername: nextHost.username,
     });
-    this.broadcastStateSnapshot();
+  }
+
+  private clearLotExpiryTimer() {
+    if (this.lotExpiryTimeout) {
+      clearTimeout(this.lotExpiryTimeout);
+      this.lotExpiryTimeout = null;
+    }
+  }
+
+  private clearSetVotingTimer() {
+    if (this.setVotingExpiryTimeout) {
+      clearTimeout(this.setVotingExpiryTimeout);
+      this.setVotingExpiryTimeout = null;
+    }
   }
 
   private clearAllTimers() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
+    this.clearLotExpiryTimer();
     if (this.lotTransitionTimeout) {
       clearTimeout(this.lotTransitionTimeout);
       this.lotTransitionTimeout = null;
     }
-    if (this.setVotingTimerInterval) {
-      clearInterval(this.setVotingTimerInterval);
-      this.setVotingTimerInterval = null;
-    }
+    this.clearSetVotingTimer();
     if (this.setVotingResolveTimeout) {
       clearTimeout(this.setVotingResolveTimeout);
       this.setVotingResolveTimeout = null;
@@ -594,7 +637,8 @@ export class MemoryRoom {
         this.scheduleActivityPersist('join_or_reconnect');
         this.sendToUser(userId, {
           type: 'ROOM_STATE_SNAPSHOT',
-          state: this.state,
+          state: compactRoomStateForWire(this.state),
+          seq: this.eventSeq,
         });
         this.broadcastParticipantUpdate();
         break;
@@ -761,10 +805,7 @@ export class MemoryRoom {
           });
           return;
         }
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         break;
       }
@@ -777,19 +818,25 @@ export class MemoryRoom {
         }
         if (this.state.isPaused) return;
 
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         const now = Date.now();
-        const remainingMs = this.state.currentLot.lotEndsAt
-          ? Math.max(0, this.state.currentLot.lotEndsAt - now)
-          : this.state.currentLot.timerRemaining * 1000;
+        const unrevealedMs =
+          this.state.currentLot.revealAt && this.state.currentLot.revealAt > now
+            ? this.state.currentLot.revealAt - now
+            : 0;
+        this.pausedRevealRemainingMs = unrevealedMs > 0 ? unrevealedMs : null;
+        const remainingMs =
+          unrevealedMs > 0
+            ? this.state.config.bidTimerSeconds * 1000
+            : this.state.currentLot.lotEndsAt
+            ? Math.max(0, this.state.currentLot.lotEndsAt - now)
+            : this.state.currentLot.timerRemaining * 1000;
 
         this.state.isPaused = true;
         this.state.restoredPauseNotice = false;
         this.state.pausedRemainingMs = remainingMs;
         this.state.currentLot.lotEndsAt = null;
+        this.state.currentLot.revealAt = null;
         this.state.currentLot.timerRemaining = Math.max(0, Math.ceil(remainingMs / 1000));
         this.persistImmediate('pause_resume');
         this.broadcastStateSnapshot();
@@ -803,16 +850,21 @@ export class MemoryRoom {
           return;
         }
 
+        const now = Date.now();
+        const revealRem = this.pausedRevealRemainingMs ?? 0;
+        this.pausedRevealRemainingMs = null;
+        const revealAt = revealRem > 0 ? now + revealRem : null;
         const remainingMs = Math.max(1000, this.state.pausedRemainingMs ?? this.state.config.bidTimerSeconds * 1000);
         this.state.isPaused = false;
         this.state.restoredPauseNotice = false;
         this.state.pausedRemainingMs = null;
-        this.state.currentLot.lotEndsAt = Date.now() + remainingMs;
+        this.state.currentLot.revealAt = revealAt;
+        this.state.currentLot.lotEndsAt = (revealAt ?? now) + remainingMs;
         this.state.currentLot.timerRemaining = Math.max(1, Math.ceil(remainingMs / 1000));
-        this.lotStartedAt = Date.now();
+        this.lotStartedAt = revealAt ?? now;
         this.persistImmediate('pause_resume');
         this.broadcastStateSnapshot();
-        this.startCountdown();
+        this.scheduleLotExpiry();
         break;
       }
 
@@ -823,10 +875,7 @@ export class MemoryRoom {
           return;
         }
         if (this.state.currentLot.status === 'BIDDING') {
-          if (this.timerInterval) {
-            clearInterval(this.timerInterval);
-            this.timerInterval = null;
-          }
+          this.clearLotExpiryTimer();
           this.finalizeLot(true);
         } else if (this.lotTransitionTimeout) {
           clearTimeout(this.lotTransitionTimeout);
@@ -868,7 +917,6 @@ export class MemoryRoom {
           type: 'NEXT_SET_QUEUED',
           setCode: msg.setCode,
         });
-        this.broadcastStateSnapshot();
         break;
       }
 
@@ -896,6 +944,24 @@ export class MemoryRoom {
       }
 
       case 'HEARTBEAT': {
+        this.sendToUser(userId, {
+          type: 'HEARTBEAT_ACK',
+          clientSentAt: msg.clientSentAt,
+          serverTime: Date.now(),
+        });
+        break;
+      }
+
+      case 'REQUEST_RESYNC': {
+        if (!this.state.participants[userId]) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room before requesting resync.' });
+          return;
+        }
+        this.sendToUser(userId, {
+          type: 'ROOM_STATE_SNAPSHOT',
+          state: compactRoomStateForWire(this.state),
+          seq: this.eventSeq,
+        });
         break;
       }
     }
@@ -937,6 +1003,7 @@ export class MemoryRoom {
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
     this.finishedAt = null;
     this.state.lastTimerConfigUpdatedAt = null;
     this.state.currentLotIndex = 0;
@@ -969,9 +1036,11 @@ export class MemoryRoom {
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
     this.finishedAt = new Date();
     if (this.state.currentLot) {
       this.state.currentLot.lotEndsAt = null;
+      this.state.currentLot.revealAt = null;
     }
 
     const teamRatings = evaluateRoomTeamRatings(this.state);
@@ -979,7 +1048,7 @@ export class MemoryRoom {
 
     const summary = {
       totalPlayersSold: this.state.soldLog.filter((s) => s.status === 'SOLD').length,
-      teamRosters: this.state.teamRosters,
+      teamRosters: compactTeamRostersForWire(this.state.teamRosters),
       participants: this.state.participants,
       teamRatings,
     };
@@ -989,7 +1058,6 @@ export class MemoryRoom {
       type: 'AUCTION_COMPLETED',
       summary,
     });
-    this.broadcastStateSnapshot();
 
     sendAuctionSummaryDMs(this.state).catch((err) => {
       console.error('[ROOM] Error dispatching squad summary DMs:', err);
@@ -1016,10 +1084,7 @@ export class MemoryRoom {
   }
 
   private startLot(index: number) {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
+    this.clearLotExpiryTimer();
     if (this.lotTransitionTimeout) {
       clearTimeout(this.lotTransitionTimeout);
       this.lotTransitionTimeout = null;
@@ -1054,16 +1119,22 @@ export class MemoryRoom {
       )
     );
 
-    const lotEndsAt = Date.now() + this.state.config.bidTimerSeconds * 1000;
+    const now = Date.now();
+    const revealDelayMs = Math.max(0, this.options.revealDelayMs);
+    const revealAt = revealDelayMs > 0 ? now + revealDelayMs : null;
+    const lotBaseTime = revealAt ?? now;
+    const lotEndsAt = lotBaseTime + this.state.config.bidTimerSeconds * 1000;
 
     this.state.currentLotIndex = index;
     this.state.upcomingSets = upcomingSets;
     this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, index + 1);
+    this.state.queuedNextSet = this.state.queuedNextSet ?? null;
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
     this.actedInCurrentLot.clear();
-    this.lotStartedAt = Date.now();
+    this.lotStartedAt = lotBaseTime;
     this.state.currentLot = {
       player,
       lotNumber: index + 1,
@@ -1076,55 +1147,72 @@ export class MemoryRoom {
       highestBidderName: null,
       timerRemaining: this.state.config.bidTimerSeconds,
       lotEndsAt,
+      revealAt,
       status: 'BIDDING',
       skipVotes: [],
     };
 
-    this.broadcastStateSnapshot();
-    this.startCountdown();
+    this.broadcast({
+      type: 'LOT_STARTED',
+      lotIndex: index,
+      lotNumber: index + 1,
+      totalLots: this.auctionLots.length,
+      lotIndexInSet: Math.max(1, setIndex),
+      totalLotsInSet: Math.max(1, setLots.length),
+      ...toWirePlayerRef(player),
+      basePriceLakhs: player.auction.basePriceLakhs,
+      timerRemaining: this.state.config.bidTimerSeconds,
+      lotEndsAt,
+      revealAt,
+      upcomingSets,
+      remainingSetCounts: this.state.remainingSetCounts,
+      queuedNextSet: this.state.queuedNextSet ?? null,
+      isPaused: false,
+      restoredPauseNotice: false,
+      pausedRemainingMs: null,
+    });
+    this.scheduleLotExpiry();
   }
 
-  private startCountdown() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
+  private scheduleLotExpiry() {
+    this.clearLotExpiryTimer();
+    if (
+      this.isDisposed ||
+      this.state.phase !== 'AUCTION' ||
+      this.state.isPaused ||
+      !this.state.currentLot ||
+      this.state.currentLot.status !== 'BIDDING'
+    ) {
+      return;
     }
 
-    this.timerInterval = setInterval(() => {
-      if (this.state.phase !== 'AUCTION' || this.state.isPaused || !this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+    const expectedLotNumber = this.state.currentLot.lotNumber;
+    const lotEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
+    const delayMs = Math.max(0, lotEndsAt - Date.now());
+
+    this.lotExpiryTimeout = setTimeout(() => {
+      this.lotExpiryTimeout = null;
+      if (
+        this.isDisposed ||
+        this.state.phase !== 'AUCTION' ||
+        this.state.isPaused ||
+        !this.state.currentLot ||
+        this.state.currentLot.status !== 'BIDDING' ||
+        this.state.currentLot.lotNumber !== expectedLotNumber
+      ) {
         return;
       }
 
-      const lotEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
-      const remainingMs = lotEndsAt - Date.now();
-      const nextRemainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
-
-      if (remainingMs <= 0 || nextRemainingSec <= 0) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
-        this.state.currentLot.timerRemaining = 0;
-        this.finalizeLot();
-      } else if (nextRemainingSec !== this.state.currentLot.timerRemaining) {
-        this.state.currentLot.timerRemaining = nextRemainingSec;
-        this.broadcast({
-          type: 'BID_UPDATE',
-          lotNumber: this.state.currentLot.lotNumber,
-          totalLots: this.auctionLots.length,
-          highestBidLakhs: this.state.currentLot.highestBidLakhs,
-          highestBidderId: this.state.currentLot.highestBidderId || '',
-          highestBidderTeam: this.state.currentLot.highestBidderTeam,
-          highestBidderName: this.state.currentLot.highestBidderName,
-          timerRemaining: nextRemainingSec,
-          lotEndsAt: this.state.currentLot.lotEndsAt,
-          skipVotes: this.state.currentLot.skipVotes,
-        });
+      const activeEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
+      const remainingMs = activeEndsAt - Date.now();
+      if (remainingMs > 0) {
+        this.scheduleLotExpiry();
+        return;
       }
-    }, 250);
+
+      this.state.currentLot.timerRemaining = 0;
+      this.finalizeLot();
+    }, delayMs);
   }
 
   private getActiveSkipVoterPool(): Participant[] {
@@ -1163,10 +1251,7 @@ export class MemoryRoom {
     if (this.state.currentLot.highestBidderId === userId) {
       const others = pool.filter((p) => p.userId !== userId);
       if (others.length === 0) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         return;
       }
@@ -1187,10 +1272,7 @@ export class MemoryRoom {
     if (!this.state.currentLot.highestBidderId) {
       const allSkipped = pool.length > 0 && pool.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
       if (allSkipped) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         return;
       }
@@ -1198,10 +1280,7 @@ export class MemoryRoom {
       const others = pool.filter((p) => p.userId !== this.state.currentLot!.highestBidderId);
       const allOthersSkipped = others.length === 0 || others.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
       if (allOthersSkipped) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         return;
       }
@@ -1218,7 +1297,6 @@ export class MemoryRoom {
       lotEndsAt: this.state.currentLot.lotEndsAt,
       skipVotes: this.state.currentLot.skipVotes,
     });
-    this.broadcastStateSnapshot();
   }
 
   /**
@@ -1260,6 +1338,10 @@ export class MemoryRoom {
     }
     if (!participant.teamCode) {
       this.sendToUser(userId, { type: 'BID_REJECTED', code: 'NO_TEAM_CLAIMED', reason: 'You must claim a team in the lobby to bid.' });
+      return;
+    }
+    if (lot.revealAt && Date.now() < lot.revealAt) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'LOT_NOT_REVEALED', reason: 'Lot reveal countdown in progress.' });
       return;
     }
 
@@ -1353,6 +1435,7 @@ export class MemoryRoom {
       : Math.max(12, this.state.config.bidTimerSeconds);
     lot.timerRemaining = resetSeconds;
     lot.lotEndsAt = Date.now() + resetSeconds * 1000;
+    this.scheduleLotExpiry();
 
     // Schedule debounced snapshot (never blocks or awaits during bid handling)
     this.scheduleDebouncedPersist('live_snapshot');
@@ -1375,7 +1458,10 @@ export class MemoryRoom {
 
     const lot = this.state.currentLot;
     if (lot.status !== 'BIDDING') return;
+    this.clearLotExpiryTimer();
     lot.lotEndsAt = null;
+    lot.revealAt = null;
+    this.pausedRevealRemainingMs = null;
     const player = lot.player;
 
     if (lot.highestBidderId && lot.highestBidderTeam) {
@@ -1396,9 +1482,13 @@ export class MemoryRoom {
 
       this.broadcast({
         type: 'LOT_SOLD',
-        player,
+        lotNumber: lot.lotNumber,
+        ...toWirePlayerRef(player),
         winnerId: lot.highestBidderId,
+        winnerTeam: lot.highestBidderTeam,
+        winnerName: lot.highestBidderName,
         priceLakhs: lot.highestBidLakhs,
+        purseRemainingLakhs: roster.purseRemainingLakhs,
       });
     } else {
       lot.status = 'UNSOLD';
@@ -1411,12 +1501,13 @@ export class MemoryRoom {
 
       this.broadcast({
         type: 'LOT_UNSOLD',
-        player,
+        lotNumber: lot.lotNumber,
+        ...toWirePlayerRef(player),
+        priceLakhs: lot.highestBidLakhs,
       });
     }
 
     this.persistImmediate('lot_finalized');
-    this.broadcastStateSnapshot();
 
     const claimedTeams = Object.keys(this.state.teamAssignments);
     const targetSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
@@ -1488,18 +1579,14 @@ export class MemoryRoom {
 
   private startSetVoting(currentSetFinished: string, eligibleSets: string[], nextLotIndex: number) {
     if (this.state.phase !== 'AUCTION') return;
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
-    if (this.setVotingTimerInterval) {
-      clearInterval(this.setVotingTimerInterval);
-      this.setVotingTimerInterval = null;
-    }
+    this.clearLotExpiryTimer();
+    this.clearSetVotingTimer();
 
+    const votingEndsAt = Date.now() + this.options.setVotingDurationSec * 1000;
     this.state.setVotingState = {
       currentSetFinished,
       timerRemaining: this.options.setVotingDurationSec,
+      votingEndsAt,
       eligibleSets,
       votes: {},
       winningSet: null,
@@ -1511,33 +1598,16 @@ export class MemoryRoom {
       type: 'SET_VOTING_STATE',
       setVotingState: this.state.setVotingState,
     });
-    this.broadcastStateSnapshot();
 
-    this.setVotingTimerInterval = setInterval(() => {
-      if (this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
-        if (this.setVotingTimerInterval) {
-          clearInterval(this.setVotingTimerInterval);
-          this.setVotingTimerInterval = null;
-        }
+    const delayMs = Math.max(0, votingEndsAt - Date.now());
+    this.setVotingExpiryTimeout = setTimeout(() => {
+      this.setVotingExpiryTimeout = null;
+      if (this.isDisposed || this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
         return;
       }
-
-      this.state.setVotingState.timerRemaining -= 1;
-
-      if (this.state.setVotingState.timerRemaining <= 0) {
-        if (this.setVotingTimerInterval) {
-          clearInterval(this.setVotingTimerInterval);
-          this.setVotingTimerInterval = null;
-        }
-        this.resolveSetVoting(nextLotIndex);
-      } else {
-        this.broadcast({
-          type: 'SET_VOTING_STATE',
-          setVotingState: this.state.setVotingState,
-        });
-        this.broadcastStateSnapshot();
-      }
-    }, 1000);
+      this.state.setVotingState.timerRemaining = 0;
+      this.resolveSetVoting(nextLotIndex);
+    }, delayMs);
   }
 
   private handleVoteNextSet(userId: string, setCode: string) {
@@ -1577,14 +1647,10 @@ export class MemoryRoom {
       type: 'SET_VOTING_STATE',
       setVotingState: this.state.setVotingState,
     });
-    this.broadcastStateSnapshot();
 
     const pool = this.getActiveSkipVoterPool();
     if (pool.length > 0 && pool.every((p) => this.state.setVotingState!.votes[p.userId])) {
-      if (this.setVotingTimerInterval) {
-        clearInterval(this.setVotingTimerInterval);
-        this.setVotingTimerInterval = null;
-      }
+      this.clearSetVotingTimer();
       this.resolveSetVoting(this.state.currentLotIndex + 1);
     }
   }
@@ -1626,6 +1692,7 @@ export class MemoryRoom {
     }
 
     this.state.setVotingState.status = 'RESOLVED';
+    this.state.setVotingState.votingEndsAt = null;
     this.state.setVotingState.winningSet = winningSet;
     this.state.setVotingState.hasMajority = hasMajority;
 
@@ -1633,7 +1700,6 @@ export class MemoryRoom {
       type: 'SET_VOTING_STATE',
       setVotingState: this.state.setVotingState,
     });
-    this.broadcastStateSnapshot();
 
     if (hasMajority && winningSet !== defaultNextSet) {
       const finishedLots = this.auctionLots.slice(0, nextLotIndex);
@@ -1654,7 +1720,6 @@ export class MemoryRoom {
         type: 'SET_VOTING_STATE',
         setVotingState: null,
       });
-      this.broadcastStateSnapshot();
       this.startLot(nextLotIndex);
     }, this.options.setVotingResolveDelayMs);
   }
@@ -1665,9 +1730,21 @@ export class MemoryRoom {
   }
 
   public broadcast(msg: ServerMessage) {
+    this.eventSeq += 1;
+    const stamped = {
+      ...msg,
+      seq: (msg as any).seq ?? this.eventSeq,
+      serverTime: msg.serverTime ?? Date.now(),
+    } as ServerMessage;
+    const raw = JSON.stringify(stamped);
+    logServerSyncTiming(this.state.roomCode, 'BROADCAST', stamped, this.connections.size, raw);
     for (const conn of this.connections.values()) {
       try {
-        conn.send(msg);
+        if (conn.sendRaw) {
+          conn.sendRaw(raw);
+        } else {
+          conn.send(stamped);
+        }
       } catch (e) {
         console.error('Error broadcasting to connection:', e);
       }
@@ -1677,7 +1754,7 @@ export class MemoryRoom {
   public broadcastStateSnapshot() {
     this.broadcast({
       type: 'ROOM_STATE_SNAPSHOT',
-      state: this.state,
+      state: compactRoomStateForWire(this.state),
     });
   }
 
@@ -1692,8 +1769,10 @@ export class MemoryRoom {
   public sendToUser(userId: string, msg: ServerMessage) {
     const conn = this.connections.get(userId);
     if (conn) {
+      const stamped = (msg.serverTime !== undefined ? msg : { ...msg, serverTime: Date.now() }) as ServerMessage;
+      logServerSyncTiming(this.state.roomCode, 'UNICAST', stamped, 1);
       try {
-        conn.send(msg);
+        conn.send(stamped);
       } catch (e) {
         console.error(`Error sending to user ${userId}:`, e);
       }

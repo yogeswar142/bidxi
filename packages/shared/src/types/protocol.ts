@@ -1,5 +1,6 @@
 import { Player } from './player';
 import { AuthUserProfile } from './auth';
+import type { WirePlayerRef, WireRoomState } from './wireState';
 
 export type RoomPhase = 'LOBBY' | 'AUCTION' | 'COMPLETED';
 export type ParticipantRole = 'HOST' | 'OWNER' | 'PARTICIPANT' | 'SPECTATOR';
@@ -68,6 +69,7 @@ export interface TeamRoster {
 export interface SetVotingState {
   currentSetFinished: string; // e.g. 'M1'
   timerRemaining: number; // seconds left to vote, e.g. 10
+  votingEndsAt?: number | null; // Authoritative epoch timestamp (ms) when voting ends
   eligibleSets: string[]; // sets available to vote on
   votes: Record<string, string>; // userId -> setCode (e.g. 'user_123': 'FAST1')
   winningSet: string | null;
@@ -97,6 +99,7 @@ export interface RoomState {
     highestBidderName: string | null;
     timerRemaining: number;
     lotEndsAt?: number | null; // Authoritative epoch timestamp (ms) when current lot expires
+    revealAt?: number | null; // Authoritative epoch timestamp (ms) when current lot reveals and bidding opens
     status: 'BIDDING' | 'SOLD' | 'UNSOLD';
     skipVotes?: string[]; // userIds who voted to skip/pass this lot
   };
@@ -142,17 +145,41 @@ export type ClientMessage =
   | { type: 'UPDATE_CONFIG'; config: Partial<AuctionConfig> }
   | { type: 'END_AUCTION' }
   | { type: 'LEAVE_ROOM' }
-  | { type: 'HEARTBEAT' };
+  | { type: 'REQUEST_RESYNC' }
+  | { type: 'HEARTBEAT'; clientSentAt?: number };
 
 // Server -> Client messages
 export type ServerMessage =
-  | { type: 'AUTH_OK'; user: AuthUserProfile }
-  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState }
-  | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string> }
-  | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string }
-  | { type: 'TEAM_UNCLAIMED'; teamCode: string }
-  | { type: 'AUCTION_STARTED' }
-  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string }
+  | { type: 'AUTH_OK'; user: AuthUserProfile; serverTime?: number }
+  | { type: 'HEARTBEAT_ACK'; clientSentAt?: number; serverTime: number }
+  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState | WireRoomState; seq?: number; serverTime?: number }
+  | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string>; seq?: number; serverTime?: number }
+  | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; seq?: number; serverTime?: number }
+  | { type: 'TEAM_UNCLAIMED'; teamCode: string; seq?: number; serverTime?: number }
+  | { type: 'AUCTION_STARTED'; seq?: number; serverTime?: number }
+  | {
+      type: 'LOT_STARTED';
+      lotIndex: number;
+      lotNumber: number;
+      totalLots: number;
+      lotIndexInSet: number;
+      totalLotsInSet: number;
+      playerId?: string;
+      player?: Player;
+      basePriceLakhs: number;
+      timerRemaining: number;
+      lotEndsAt: number;
+      revealAt?: number | null;
+      upcomingSets: string[];
+      remainingSetCounts: Record<string, number>;
+      queuedNextSet: string | null;
+      isPaused: boolean;
+      restoredPauseNotice: boolean;
+      pausedRemainingMs: number | null;
+      seq?: number;
+      serverTime?: number;
+    }
+  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string; seq?: number; serverTime?: number }
   | {
       type: 'BID_UPDATE';
       lotNumber: number;
@@ -164,12 +191,30 @@ export type ServerMessage =
       timerRemaining: number;
       lotEndsAt?: number | null;
       skipVotes?: string[];
+      seq?: number;
+      serverTime?: number;
     }
-  | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null }
-  | { type: 'NEXT_SET_QUEUED'; setCode: string }
-  | { type: 'BID_REJECTED'; reason: string; code?: string }
-  | { type: 'LOT_SOLD'; player: Player; winnerId: string; priceLakhs: number }
-  | { type: 'LOT_UNSOLD'; player: Player }
-  | { type: 'AUCTION_COMPLETED'; summary: any }
-  | { type: 'ROOM_DISCARDED'; reason: string }
-  | { type: 'ERROR'; message: string; code?: string };
+  | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null; seq?: number; serverTime?: number }
+  | { type: 'NEXT_SET_QUEUED'; setCode: string; seq?: number; serverTime?: number }
+  | { type: 'BID_REJECTED'; reason: string; code?: string; serverTime?: number }
+  | ({
+      type: 'LOT_SOLD';
+      lotNumber: number;
+      winnerId: string;
+      winnerTeam: string;
+      winnerName: string | null;
+      priceLakhs: number;
+      purseRemainingLakhs: number;
+      seq?: number;
+      serverTime?: number;
+    } & WirePlayerRef)
+  | ({
+      type: 'LOT_UNSOLD';
+      lotNumber: number;
+      priceLakhs: number;
+      seq?: number;
+      serverTime?: number;
+    } & WirePlayerRef)
+  | { type: 'AUCTION_COMPLETED'; summary: any; seq?: number; serverTime?: number }
+  | { type: 'ROOM_DISCARDED'; reason: string; seq?: number; serverTime?: number }
+  | { type: 'ERROR'; message: string; code?: string; serverTime?: number };

@@ -7,7 +7,7 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { BSON } from 'mongodb';
 import { WebSocket } from 'ws';
-import { CANONICAL_PLAYERS, ServerMessage } from '@ipl-mock-auction/shared';
+import { CANONICAL_PLAYERS, ServerMessage, fromWirePlayerRef, hydrateWireRoomState } from '@ipl-mock-auction/shared';
 import { RoomManager } from '../src/rooms/RoomManager.js';
 import {
   ROOM_INDEX_DEFINITIONS,
@@ -28,6 +28,9 @@ import { RoomPersistenceQueue } from '../src/db/roomPersistence.js';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+
+const TEST_MONGO_DB = process.env.MONGODB_TEST_DB?.trim() || 'bidxi_test';
+process.env.MONGODB_DB = TEST_MONGO_DB;
 
 function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -144,7 +147,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
         minSquadSize: 2,
         maxSquadSize: 5,
         maxOverseas: 2,
-      }, { celebrationDelayMs: 0, lotAfkGraceMs: 0 });
+      }, { celebrationDelayMs: 0, lotAfkGraceMs: 0, revealDelayMs: 0 });
 
       const teams = ['CSK', 'MI', 'RCB', 'KKR'];
       const users = ['u1', 'u2', 'u3', 'u4'];
@@ -259,7 +262,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
   if (isMongoConfigured()) {
     test(
-      'Atlas bidxi_dev rooms indexes, IXSCAN active lookup, version guard, 30s takeover guard, DB disconnect recovery, and kill+restart mid-lot restore',
+      'Atlas test database rooms indexes, IXSCAN active lookup, version guard, 30s takeover guard, DB disconnect recovery, and kill+restart mid-lot restore',
       { timeout: 90_000 },
       async () => {
         assertSafeTestDatabase(getConfiguredMongoDbName());
@@ -352,7 +355,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
           const outageCode = `XI-O${Date.now().toString(36).slice(-4).toUpperCase()}`;
           createdRoomCodes.push(outageCode);
-          const rOut = mgr.createRoom('host-out', outageCode, { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 2, maxSquadSize: 2, maxOverseas: 1 }, { celebrationDelayMs: 0 });
+          const rOut = mgr.createRoom('host-out', outageCode, { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 2, maxSquadSize: 2, maxOverseas: 1 }, { celebrationDelayMs: 0, revealDelayMs: 0 });
           rOut.addConnection('host-out', { userId: 'host-out', send() {} });
           rOut.handleMessage({ userId: 'host-out', username: 'HostOut', accountType: 'guest', isVerified: true }, { type: 'JOIN_ROOM', roomCode: outageCode, user: { id: 'host-out', username: 'HostOut' } });
           rOut.handleMessage({ userId: 'host-out', username: 'HostOut', accountType: 'guest', isVerified: true }, { type: 'CLAIM_TEAM', teamCode: 'CSK' });
@@ -372,7 +375,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
           await new Promise((r) => setTimeout(r, 180));
           assert.ok(flakyQueue.getStats().totalWritesFailed > 0);
 
-          // Restore Mongo -> retry catches up automatically in bidxi_dev!
+          // Restore Mongo -> retry catches up automatically in test database!
           simulateDbOutage = false;
           await new Promise((r) => setTimeout(r, 400));
           const caughtUpDoc = await roomsRepo.findByCode(outageCode);
@@ -381,13 +384,13 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
           assert.equal(caughtUpDoc.snapshot.teamRosters['CSK'].players.length, 1);
           mgr.clearAllForTest();
 
-          // 5. Real child-process kill (SIGKILL) & restart mid-lot against Atlas bidxi_dev!
+          // 5. Real child-process kill (SIGKILL) & restart mid-lot against Atlas test database!
           const port = await getFreePort();
           const serverEnv = {
             ...process.env,
             PORT: String(port),
             HOST: '127.0.0.1',
-            MONGODB_DB: 'bidxi_dev',
+            MONGODB_DB: TEST_MONGO_DB,
             ROOM_RESTORE_STALE_MS: '0',
           };
           const serverEntry = path.resolve(process.cwd(), 'dist-node/dev-server.js');
@@ -438,21 +441,27 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             await gWs1.nextMessage((m) => m.type === 'TEAM_CLAIMED' && m.teamCode === 'MI');
 
             hWs1.send({ type: 'START_AUCTION' });
-            const startSnap = await hWs1.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
-            const lot1 = (startSnap as any).state.currentLot;
-            const lot1Base = lot1.player.auction.basePriceLakhs;
+            const startLotMsg = await hWs1.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 1) as any;
+            const lot1Player = fromWirePlayerRef(startLotMsg)!;
+            const lot1Base = lot1Player.auction.basePriceLakhs;
+            if (typeof startLotMsg.revealAt === 'number' && startLotMsg.revealAt > Date.now()) {
+              await new Promise((r) => setTimeout(r, startLotMsg.revealAt - Date.now() + 25));
+            }
 
             // Sell Lot 1 to CSK -> moves to Lot 2 after 3s celebration
-            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: lot1.lotNumber });
+            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: 1 });
             await gWs1.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
             gWs1.send({ type: 'VOTE_SKIP' });
             await hWs1.nextMessage((m) => m.type === 'LOT_SOLD');
 
             // Wait for Lot 2 start, then host places opening bid on Lot 2 and waits >5s for 5s debounced snapshot
-            const lot2Snap = await hWs1.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.currentLot?.lotNumber === 2, 7000);
-            const lot2 = (lot2Snap as any).state.currentLot;
-            const lot2Base = lot2.player.auction.basePriceLakhs;
-            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot2Base, lotNumber: lot2.lotNumber });
+            const lot2Msg = await hWs1.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 2, 7000) as any;
+            const lot2Player = fromWirePlayerRef(lot2Msg)!;
+            const lot2Base = lot2Player.auction.basePriceLakhs;
+            if (typeof lot2Msg.revealAt === 'number' && lot2Msg.revealAt > Date.now()) {
+              await new Promise((r) => setTimeout(r, lot2Msg.revealAt - Date.now() + 25));
+            }
+            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot2Base, lotNumber: 2 });
             await gWs1.nextMessage((m) => m.type === 'BID_UPDATE' && m.lotNumber === 2 && m.highestBidderTeam === 'CSK');
 
             // Wait 5.4s so the debounced snapshot flushes Lot 2 bid to Mongo without pausing/finalizing
@@ -463,7 +472,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             proc1.kill('SIGKILL');
             await new Promise<void>((resolve) => proc1.once('exit', () => resolve()));
 
-            // Boot fresh Server Instance 2 against same Atlas bidxi_dev
+            // Boot fresh Server Instance 2 against same Atlas test database
             proc2 = spawn('node', [serverEntry], { cwd: process.cwd(), env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] });
             await waitForHealth(port);
 
@@ -521,10 +530,15 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             assert.ok(typeof completedMsg.summary.teamRatings[0].headlineSummary === 'string');
             assert.ok(Array.isArray(completedMsg.summary.teamRatings[0].pros));
             assert.ok(Array.isArray(completedMsg.summary.teamRatings[0].cons));
-            await new Promise((r) => setTimeout(r, 250));
-            const pastRes = await (await fetch(`http://127.0.0.1:${port}/api/user/past-rooms`, {
-              headers: { Authorization: `Bearer ${regHost.token}` },
-            })).json();
+            let pastRes: any = { rooms: [] };
+            const pastDeadline = Date.now() + 3000;
+            while (Date.now() < pastDeadline) {
+              pastRes = await (await fetch(`http://127.0.0.1:${port}/api/user/past-rooms`, {
+                headers: { Authorization: `Bearer ${regHost.token}` },
+              })).json();
+              if (pastRes.rooms?.some((r: any) => r.roomCode === killRoomCode)) break;
+              await new Promise((r) => setTimeout(r, 150));
+            }
             assert.ok(pastRes.rooms.some((r: any) => r.roomCode === killRoomCode));
 
             hWs2.close();

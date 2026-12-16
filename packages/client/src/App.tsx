@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { setupDiscordSdk, discordSdk, isRunningInDiscord, AuthenticatedUser } from './discord/sdk';
 import { CANONICAL_PLAYERS } from './data/players';
 import { Header, ActiveScreen } from './components/Header';
@@ -12,7 +12,7 @@ import { HostSettingsModal } from './components/HostSettingsModal';
 import { IconAlert, IconArrowRight, IconClose } from './components/icons/BidIcons';
 
 import { RoomClient } from './ws/roomClient';
-import { AuthSessionResponse, RoomState } from '@ipl-mock-auction/shared';
+import { AuthSessionResponse, RoomState, hydrateWireRoomState } from '@ipl-mock-auction/shared';
 import {
   authenticatedFetch,
   logoutWebsiteSession,
@@ -108,32 +108,38 @@ export const App: React.FC = () => {
     }
   }, [activeScreen]);
 
-  // Automatically record / update past auction whenever an auction is started or concluded
+  const lastSavedPastKeyRef = useRef<string | null>(null);
+  const soldLogCount = roomState?.soldLog?.length ?? 0;
+
+  // Save past auction only when a lot finishes or the auction ends
   useEffect(() => {
     if (!roomState || !user) return;
+    const isCompleted = roomState.phase === 'COMPLETED';
+    const isAuctionLotFinished = roomState.phase === 'AUCTION' && soldLogCount > 0;
+    if (!isCompleted && !isAuctionLotFinished) return;
+
     const myTeam = Object.entries(roomState.teamAssignments || {}).find(([_, uid]) => uid === user.id)?.[0];
     if (!myTeam) return;
+
+    const saveKey = `${roomState.roomCode}:${roomState.phase}:${soldLogCount}:${myTeam}`;
+    if (lastSavedPastKeyRef.current === saveKey) return;
+    lastSavedPastKeyRef.current = saveKey;
 
     const roster = roomState.teamRosters?.[myTeam];
     const signedPlayers = roster?.players || [];
 
-    if (
-      roomState.phase === 'COMPLETED' ||
-      (roomState.phase === 'AUCTION' && (signedPlayers.length > 0 || roomState.currentLotIndex > 0))
-    ) {
-      const record: PastAuctionRecord = {
-        roomCode: roomState.roomCode,
-        timestamp: Date.now(),
-        teamCode: myTeam,
-        teamName: myTeam,
-        startingPurseCr: roomState.config.startingPurseCr,
-        purseRemainingLakhs: roster?.purseRemainingLakhs ?? roomState.config.startingPurseCr * 100,
-        players: signedPlayers,
-      };
-      savePastAuction(record, user.id);
-      setPastAuctions(getPastAuctions(user.id));
-    }
-  }, [roomState, user]);
+    const record: PastAuctionRecord = {
+      roomCode: roomState.roomCode,
+      timestamp: Date.now(),
+      teamCode: myTeam,
+      teamName: myTeam,
+      startingPurseCr: roomState.config.startingPurseCr,
+      purseRemainingLakhs: roster?.purseRemainingLakhs ?? roomState.config.startingPurseCr * 100,
+      players: signedPlayers,
+    };
+    savePastAuction(record, user.id);
+    setPastAuctions(getPastAuctions(user.id));
+  }, [roomState?.roomCode, roomState?.phase, soldLogCount, user?.id]);
 
   const fetchActiveMatch = async (): Promise<ActiveMatchPrompt | null> => {
     try {
@@ -362,7 +368,7 @@ export const App: React.FC = () => {
       }
       setCurrentRoomCode(data.roomCode);
       if (data?.state) {
-        setRoomState(data.state);
+        setRoomState(hydrateWireRoomState(data.state));
       }
       setRoomConfig(config);
       connectToRoom(data.roomCode, undefined, config);
@@ -388,7 +394,7 @@ export const App: React.FC = () => {
       }
       setCurrentRoomCode(normalizedCode);
       if (data?.state) {
-        setRoomState(data.state);
+        setRoomState(hydrateWireRoomState(data.state));
       }
       connectToRoom(normalizedCode);
       setActiveScreen(data?.state?.phase === 'AUCTION' || data?.state?.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
