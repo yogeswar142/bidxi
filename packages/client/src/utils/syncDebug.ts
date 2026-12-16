@@ -41,7 +41,8 @@ export function recordClientMessageReceive(evt: SyncReceiveEvent): void {
     evt.type === 'LOT_SOLD' ||
     evt.type === 'LOT_UNSOLD' ||
     evt.type === 'LOT_STARTED' ||
-    evt.type === 'BID_UPDATE'
+    evt.type === 'BID_UPDATE' ||
+    evt.type === 'SET_VOTING_STATE'
   ) {
     lastTransitionMarker = {
       type: evt.type,

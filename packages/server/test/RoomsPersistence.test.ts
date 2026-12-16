@@ -7,7 +7,7 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { BSON } from 'mongodb';
 import { WebSocket } from 'ws';
-import { CANONICAL_PLAYERS, ServerMessage, hydrateWireRoomState } from '@ipl-mock-auction/shared';
+import { CANONICAL_PLAYERS, ServerMessage, fromWirePlayerRef, hydrateWireRoomState } from '@ipl-mock-auction/shared';
 import { RoomManager } from '../src/rooms/RoomManager.js';
 import {
   ROOM_INDEX_DEFINITIONS,
@@ -438,21 +438,21 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             await gWs1.nextMessage((m) => m.type === 'TEAM_CLAIMED' && m.teamCode === 'MI');
 
             hWs1.send({ type: 'START_AUCTION' });
-            const startSnap = await hWs1.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
-            const lot1 = hydrateWireRoomState((startSnap as any).state).currentLot;
-            const lot1Base = lot1.player.auction.basePriceLakhs;
+            const startLotMsg = await hWs1.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 1) as any;
+            const lot1Player = fromWirePlayerRef(startLotMsg)!;
+            const lot1Base = lot1Player.auction.basePriceLakhs;
 
             // Sell Lot 1 to CSK -> moves to Lot 2 after 3s celebration
-            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: lot1.lotNumber });
+            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: 1 });
             await gWs1.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
             gWs1.send({ type: 'VOTE_SKIP' });
             await hWs1.nextMessage((m) => m.type === 'LOT_SOLD');
 
             // Wait for Lot 2 start, then host places opening bid on Lot 2 and waits >5s for 5s debounced snapshot
-            const lot2Snap = await hWs1.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.currentLot?.lotNumber === 2, 7000);
-            const lot2 = hydrateWireRoomState((lot2Snap as any).state).currentLot;
-            const lot2Base = lot2.player.auction.basePriceLakhs;
-            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot2Base, lotNumber: lot2.lotNumber });
+            const lot2Msg = await hWs1.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 2, 7000) as any;
+            const lot2Player = fromWirePlayerRef(lot2Msg)!;
+            const lot2Base = lot2Player.auction.basePriceLakhs;
+            hWs1.send({ type: 'PLACE_BID', amountLakhs: lot2Base, lotNumber: 2 });
             await gWs1.nextMessage((m) => m.type === 'BID_UPDATE' && m.lotNumber === 2 && m.highestBidderTeam === 'CSK');
 
             // Wait 5.4s so the debounced snapshot flushes Lot 2 bid to Mongo without pausing/finalizing

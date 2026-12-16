@@ -1,6 +1,6 @@
 import { Player } from './player';
 import { AuthUserProfile } from './auth';
-import type { WireRoomState } from './wireState';
+import type { WirePlayerRef, WireRoomState } from './wireState';
 
 export type RoomPhase = 'LOBBY' | 'AUCTION' | 'COMPLETED';
 export type ParticipantRole = 'HOST' | 'OWNER' | 'PARTICIPANT' | 'SPECTATOR';
@@ -155,6 +155,27 @@ export type ServerMessage =
   | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; serverTime?: number }
   | { type: 'TEAM_UNCLAIMED'; teamCode: string; serverTime?: number }
   | { type: 'AUCTION_STARTED'; serverTime?: number }
+  | {
+      type: 'LOT_STARTED';
+      lotIndex: number;
+      lotNumber: number;
+      totalLots: number;
+      lotIndexInSet: number;
+      totalLotsInSet: number;
+      playerId?: string;
+      player?: Player;
+      basePriceLakhs: number;
+      timerRemaining: number;
+      lotEndsAt: number;
+      revealAt?: number | null;
+      upcomingSets: string[];
+      remainingSetCounts: Record<string, number>;
+      queuedNextSet: string | null;
+      isPaused: boolean;
+      restoredPauseNotice: boolean;
+      pausedRemainingMs: number | null;
+      serverTime?: number;
+    }
   | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string; serverTime?: number }
   | {
       type: 'BID_UPDATE';
@@ -172,8 +193,22 @@ export type ServerMessage =
   | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null; serverTime?: number }
   | { type: 'NEXT_SET_QUEUED'; setCode: string; serverTime?: number }
   | { type: 'BID_REJECTED'; reason: string; code?: string; serverTime?: number }
-  | { type: 'LOT_SOLD'; player: Player; winnerId: string; priceLakhs: number; serverTime?: number }
-  | { type: 'LOT_UNSOLD'; player: Player; serverTime?: number }
+  | ({
+      type: 'LOT_SOLD';
+      lotNumber: number;
+      winnerId: string;
+      winnerTeam: string;
+      winnerName: string | null;
+      priceLakhs: number;
+      purseRemainingLakhs: number;
+      serverTime?: number;
+    } & WirePlayerRef)
+  | ({
+      type: 'LOT_UNSOLD';
+      lotNumber: number;
+      priceLakhs: number;
+      serverTime?: number;
+    } & WirePlayerRef)
   | { type: 'AUCTION_COMPLETED'; summary: any; serverTime?: number }
   | { type: 'ROOM_DISCARDED'; reason: string; serverTime?: number }
   | { type: 'ERROR'; message: string; code?: string; serverTime?: number };

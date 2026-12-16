@@ -4,7 +4,7 @@ import {
   RoomState,
   AuctionConfig,
   ClockSyncTracker,
-  hydrateWireRoomState,
+  applyRoomServerEvent,
   hydrateWireTeamRosters,
 } from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
@@ -45,6 +45,7 @@ export class RoomClient {
   private currentLotNumber: number | null = null;
   private clockSync = new ClockSyncTracker();
   private hasInitialSync = false;
+  private localState: RoomState | null = null;
 
   public getClockOffsetMs(): number {
     return this.clockSync.getOffsetMs();
@@ -116,7 +117,7 @@ export class RoomClient {
             serverTime: msg.serverTime,
             clockOffsetMs: this.getClockOffsetMs(),
             lotNumber:
-              msg.type === 'BID_UPDATE'
+              msg.type === 'BID_UPDATE' || msg.type === 'LOT_STARTED' || msg.type === 'LOT_SOLD' || msg.type === 'LOT_UNSOLD'
                 ? msg.lotNumber
                 : msg.type === 'ROOM_STATE_SNAPSHOT'
                 ? msg.state.currentLot?.lotNumber
@@ -267,72 +268,32 @@ export class RoomClient {
         }
         break;
 
-      case 'ROOM_STATE_SNAPSHOT': {
-        const hydrated = hydrateWireRoomState(msg.state) as RoomState;
-        this.currentLotNumber = hydrated.currentLot?.lotNumber ?? null;
-        this.callbacks.onStateUpdate(hydrated);
+      case 'ROOM_STATE_SNAPSHOT':
+      case 'PARTICIPANT_UPDATE':
+      case 'TEAM_CLAIMED':
+      case 'TEAM_UNCLAIMED':
+      case 'HOST_CHANGED':
+      case 'SET_VOTING_STATE':
+      case 'NEXT_SET_QUEUED':
+      case 'LOT_STARTED':
+      case 'LOT_SOLD':
+      case 'LOT_UNSOLD': {
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.currentLotNumber = this.localState.currentLot?.lotNumber ?? null;
+          this.callbacks.onStateUpdate(this.localState);
+        }
         break;
       }
-
-      case 'PARTICIPANT_UPDATE':
-        this.callbacks.onStateUpdate({
-          participants: msg.participants,
-          teamAssignments: msg.teamAssignments,
-        } as any);
-        break;
-
-      case 'HOST_CHANGED':
-        // Followed immediately by snapshot; keep hook ready
-        break;
 
       case 'BID_UPDATE':
         if (this.currentLotNumber && msg.lotNumber && msg.lotNumber !== this.currentLotNumber) {
           return;
         }
-        this.callbacks.onStateUpdate({
-          currentLot: {
-            highestBidLakhs: msg.highestBidLakhs,
-            highestBidderId: msg.highestBidderId,
-            highestBidderTeam: msg.highestBidderTeam,
-            highestBidderName: msg.highestBidderName,
-            timerRemaining: msg.timerRemaining,
-            lotEndsAt: msg.lotEndsAt,
-            skipVotes: msg.skipVotes,
-            totalLots: msg.totalLots,
-          },
-        } as any);
-        break;
-
-      case 'SET_VOTING_STATE':
-        this.callbacks.onStateUpdate({
-          setVotingState: msg.setVotingState,
-        } as any);
-        break;
-
-      case 'NEXT_SET_QUEUED':
-        this.callbacks.onStateUpdate({
-          queuedNextSet: msg.setCode,
-        } as any);
-        break;
-
-      case 'LOT_SOLD':
-        this.callbacks.onStateUpdate({
-          currentLot: {
-            status: 'SOLD',
-            highestBidderId: msg.winnerId,
-            highestBidLakhs: msg.priceLakhs,
-            lotEndsAt: null,
-          },
-        } as any);
-        break;
-
-      case 'LOT_UNSOLD':
-        this.callbacks.onStateUpdate({
-          currentLot: {
-            status: 'UNSOLD',
-            lotEndsAt: null,
-          },
-        } as any);
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
         break;
 
       case 'BID_REJECTED':
@@ -340,10 +301,18 @@ export class RoomClient {
         break;
 
       case 'AUCTION_STARTED':
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
         this.callbacks.onAuctionStarted?.();
         break;
 
       case 'AUCTION_COMPLETED':
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
         this.callbacks.onAuctionCompleted?.(
           msg.summary?.teamRosters
             ? { ...msg.summary, teamRosters: hydrateWireTeamRosters(msg.summary.teamRosters) }

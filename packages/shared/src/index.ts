@@ -2,6 +2,7 @@ export * from './types/player';
 export * from './types/auth';
 export * from './types/protocol';
 export * from './types/wireState';
+export * from './types/roomEvents';
 export {
   type AuctionSetDefinition,
   type AuctionLotSequenceOptions,

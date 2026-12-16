@@ -17,6 +17,7 @@ import {
   evaluateRoomTeamRatings,
   compactRoomStateForWire,
   compactTeamRostersForWire,
+  toWirePlayerRef,
 } from '@ipl-mock-auction/shared';
 import { sendAuctionSummaryDMs } from '../discord/dmService.js';
 import { VerifiedSender, sanitizeAvatarUrl, sanitizeUsername } from '../auth/connectionIdentity.js';
@@ -97,7 +98,7 @@ function logServerSyncTiming(roomCode: string, scope: 'BROADCAST' | 'UNICAST', m
   if (!isSyncDebugEnabled()) return;
   const bytes = Buffer.byteLength(JSON.stringify(msg), 'utf8');
   const lotNumber =
-    msg.type === 'BID_UPDATE'
+    msg.type === 'BID_UPDATE' || msg.type === 'LOT_STARTED' || msg.type === 'LOT_SOLD' || msg.type === 'LOT_UNSOLD'
       ? msg.lotNumber
       : msg.type === 'ROOM_STATE_SNAPSHOT'
       ? msg.state.currentLot?.lotNumber
@@ -479,7 +480,6 @@ export class MemoryRoom {
       newHostId: nextHost.userId,
       newHostUsername: nextHost.username,
     });
-    this.broadcastStateSnapshot();
   }
 
   private clearAllTimers() {
@@ -891,7 +891,6 @@ export class MemoryRoom {
           type: 'NEXT_SET_QUEUED',
           setCode: msg.setCode,
         });
-        this.broadcastStateSnapshot();
         break;
       }
 
@@ -1017,7 +1016,6 @@ export class MemoryRoom {
       type: 'AUCTION_COMPLETED',
       summary,
     });
-    this.broadcastStateSnapshot();
 
     sendAuctionSummaryDMs(this.state).catch((err) => {
       console.error('[ROOM] Error dispatching squad summary DMs:', err);
@@ -1108,7 +1106,24 @@ export class MemoryRoom {
       skipVotes: [],
     };
 
-    this.broadcastStateSnapshot();
+    this.broadcast({
+      type: 'LOT_STARTED',
+      lotIndex: index,
+      lotNumber: index + 1,
+      totalLots: this.auctionLots.length,
+      lotIndexInSet: Math.max(1, setIndex),
+      totalLotsInSet: Math.max(1, setLots.length),
+      ...toWirePlayerRef(player),
+      basePriceLakhs: player.auction.basePriceLakhs,
+      timerRemaining: this.state.config.bidTimerSeconds,
+      lotEndsAt,
+      upcomingSets,
+      remainingSetCounts: this.state.remainingSetCounts,
+      queuedNextSet: this.state.queuedNextSet ?? null,
+      isPaused: false,
+      restoredPauseNotice: false,
+      pausedRemainingMs: null,
+    });
     this.startCountdown();
   }
 
@@ -1246,7 +1261,6 @@ export class MemoryRoom {
       lotEndsAt: this.state.currentLot.lotEndsAt,
       skipVotes: this.state.currentLot.skipVotes,
     });
-    this.broadcastStateSnapshot();
   }
 
   /**
@@ -1424,9 +1438,13 @@ export class MemoryRoom {
 
       this.broadcast({
         type: 'LOT_SOLD',
-        player,
+        lotNumber: lot.lotNumber,
+        ...toWirePlayerRef(player),
         winnerId: lot.highestBidderId,
+        winnerTeam: lot.highestBidderTeam,
+        winnerName: lot.highestBidderName,
         priceLakhs: lot.highestBidLakhs,
+        purseRemainingLakhs: roster.purseRemainingLakhs,
       });
     } else {
       lot.status = 'UNSOLD';
@@ -1439,12 +1457,13 @@ export class MemoryRoom {
 
       this.broadcast({
         type: 'LOT_UNSOLD',
-        player,
+        lotNumber: lot.lotNumber,
+        ...toWirePlayerRef(player),
+        priceLakhs: lot.highestBidLakhs,
       });
     }
 
     this.persistImmediate('lot_finalized');
-    this.broadcastStateSnapshot();
 
     const claimedTeams = Object.keys(this.state.teamAssignments);
     const targetSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
@@ -1540,7 +1559,6 @@ export class MemoryRoom {
       type: 'SET_VOTING_STATE',
       setVotingState: this.state.setVotingState,
     });
-    this.broadcastStateSnapshot();
 
     this.setVotingTimerInterval = setInterval(() => {
       if (this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
@@ -1564,7 +1582,6 @@ export class MemoryRoom {
           type: 'SET_VOTING_STATE',
           setVotingState: this.state.setVotingState,
         });
-        this.broadcastStateSnapshot();
       }
     }, 1000);
   }
@@ -1606,7 +1623,6 @@ export class MemoryRoom {
       type: 'SET_VOTING_STATE',
       setVotingState: this.state.setVotingState,
     });
-    this.broadcastStateSnapshot();
 
     const pool = this.getActiveSkipVoterPool();
     if (pool.length > 0 && pool.every((p) => this.state.setVotingState!.votes[p.userId])) {
@@ -1663,7 +1679,6 @@ export class MemoryRoom {
       type: 'SET_VOTING_STATE',
       setVotingState: this.state.setVotingState,
     });
-    this.broadcastStateSnapshot();
 
     if (hasMajority && winningSet !== defaultNextSet) {
       const finishedLots = this.auctionLots.slice(0, nextLotIndex);
@@ -1684,7 +1699,6 @@ export class MemoryRoom {
         type: 'SET_VOTING_STATE',
         setVotingState: null,
       });
-      this.broadcastStateSnapshot();
       this.startLot(nextLotIndex);
     }, this.options.setVotingResolveDelayMs);
   }

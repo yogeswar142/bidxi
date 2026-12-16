@@ -8,6 +8,9 @@ import {
   MIN_PLAYER_BASE_PRICE_LAKHS,
   ROOM_CONFIG_LIMITS,
   hydrateWireRoomState,
+  applyRoomServerEvent,
+  fromWirePlayerRef,
+  RoomState,
 } from '@ipl-mock-auction/shared';
 import { RoomManager, RoomConnection, MemoryRoom } from '../src/rooms/RoomManager.js';
 import { VerifiedSender } from '../src/auth/connectionIdentity.js';
@@ -689,15 +692,14 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       assert.equal((deniedMsg as any).code, 'HOST_ONLY');
 
       hostWs.send({ type: 'START_AUCTION' });
-      const snapStart = await hostWs.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
-      assert.equal(snapStart.type, 'ROOM_STATE_SNAPSHOT');
-      assert.ok((snapStart.state.currentLot as any).playerId);
-      assert.equal((snapStart.state.currentLot as any).player, undefined);
-      const lot1 = hydrateWireRoomState(snapStart.state).currentLot!;
-      const base = lot1.player.auction.basePriceLakhs;
+      const lotStartMsg = await hostWs.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 1);
+      assert.equal(lotStartMsg.type, 'LOT_STARTED');
+      const lot1Player = fromWirePlayerRef(lotStartMsg as any)!;
+      assert.ok(lot1Player);
+      const base = lot1Player.auction.basePriceLakhs;
 
       // Host places valid opening bid at base; even if guest disconnects briefly (refresh mid-lot), host cannot hammer unilaterally via FORCE_SKIP_LOT
-      hostWs.send({ type: 'PLACE_BID', amountLakhs: base, lotNumber: lot1.lotNumber });
+      hostWs.send({ type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
       await hostWs.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
       await guestWs.nextMessage((m) => m.type === 'BID_UPDATE' && m.highestBidderTeam === 'CSK');
 
@@ -716,11 +718,8 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       assert.equal(soldHost.type, 'LOT_SOLD');
       assert.equal(soldGuest.type, 'LOT_SOLD');
       assert.equal((soldHost as any).winnerId, hostId);
-
-      const afterSnap = await hostWs.nextMessage(
-        (m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.teamRosters['CSK'].players.length === 1
-      );
-      assert.equal((afterSnap as any).state.teamRosters['CSK'].purseRemainingLakhs, 10000 - base);
+      assert.equal((soldHost as any).winnerTeam, 'CSK');
+      assert.equal((soldHost as any).purseRemainingLakhs, 10000 - base);
 
       // Verify /api/user/active-match uses verified token identity (guest's active auction)
       const matchRes = await httpRequest(httpServer, 'GET', '/api/user/active-match', undefined, guestToken);
@@ -805,5 +804,85 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     assert.ok(ack);
     assert.equal(ack.clientSentAt, 123456789);
     assert.equal(typeof ack.serverTime, 'number');
+  });
+
+  test('event-only client produces identical RoomState to a reconnecting snapshot client across lots, skips, sets, and completion', async () => {
+    const room = manager.createRoom(
+      'u1',
+      'XI-PAR1',
+      { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 18, maxSquadSize: 25, maxOverseas: 8 },
+      { celebrationDelayMs: 0, setVotingResolveDelayMs: 0 }
+    );
+    const conn1 = connectUser(room, 'u1', 'User1');
+    const conn2 = connectUser(room, 'u2', 'User2');
+
+    let eventClientState: RoomState | null = null;
+    let processedCount = 0;
+    const drainEvents = () => {
+      while (processedCount < conn1.messages.length) {
+        const msg = conn1.messages[processedCount++];
+        eventClientState = applyRoomServerEvent(eventClientState, msg);
+      }
+    };
+
+    drainEvents();
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    drainEvents();
+
+    // Verify no ROOM_STATE_SNAPSHOT was broadcast during START_AUCTION (only initial JOIN_ROOM snapshot existed)
+    const snapshotsAfterJoin = conn1.messages.slice(2).filter((m) => m.type === 'ROOM_STATE_SNAPSHOT');
+    assert.equal(snapshotsAfterJoin.length, 0);
+
+    // Lot 1: u1 bids, u2 skips -> SOLD
+    const lot1Base = room.state.currentLot!.player.auction.basePriceLakhs;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: 1 });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'VOTE_SKIP' });
+    drainEvents();
+
+    // Wait for Lot 2 start
+    await new Promise((r) => setTimeout(r, 15));
+    drainEvents();
+
+    // Lot 2: both skip -> UNSOLD
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'VOTE_SKIP' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'VOTE_SKIP' });
+    drainEvents();
+
+    await new Promise((r) => setTimeout(r, 15));
+    drainEvents();
+
+    // Lot 3: u2 bids, u1 queues next set -> compare eventClientState against a fresh reconnecting snapshot client!
+    const lot3Base = room.state.currentLot!.player.auction.basePriceLakhs;
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'PLACE_BID', amountLakhs: lot3Base, lotNumber: 3 });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'SELECT_NEXT_SET', setCode: 'BAT' });
+    drainEvents();
+
+    // Confirm zero live snapshots were sent after initial join
+    assert.equal(conn1.messages.filter((m) => m.type === 'ROOM_STATE_SNAPSHOT').length, 1);
+
+    // Reconnect a spectator/observer to receive authoritative snapshot
+    const snapConn = createMockConn('u3');
+    room.addConnection('u3', snapConn);
+    room.handleMessage(makeSender('u3', 'User3'), { type: 'JOIN_ROOM', roomCode: 'XI-PAR1', user: { id: 'u3', username: 'User3' } });
+    drainEvents();
+
+    const rawSnapMsg = snapConn.messages.find((m) => m.type === 'ROOM_STATE_SNAPSHOT')!;
+    const snapshotClientState = applyRoomServerEvent(null, rawSnapMsg);
+
+    assert.deepEqual(eventClientState, snapshotClientState);
+
+    // Complete auction and verify final parity
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'END_AUCTION' });
+    drainEvents();
+
+    const snapConn2 = createMockConn('u3');
+    room.addConnection('u3', snapConn2);
+    room.handleMessage(makeSender('u3', 'User3'), { type: 'JOIN_ROOM', roomCode: 'XI-PAR1', user: { id: 'u3', username: 'User3' } });
+    const finalSnapMsg = snapConn2.messages.find((m) => m.type === 'ROOM_STATE_SNAPSHOT')!;
+    const finalSnapshotState = applyRoomServerEvent(null, finalSnapMsg);
+
+    assert.deepEqual(eventClientState, finalSnapshotState);
   });
 });
