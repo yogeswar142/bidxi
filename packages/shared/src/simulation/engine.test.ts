@@ -40,13 +40,15 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
     expect(m3.rngState).not.toBe(m1.rngState);
   });
 
-  test('XI eligibility & validation enforces 11 distinct players, <=4 overseas, >=5 bowlers', () => {
+  test('XI eligibility & validation enforces 11 distinct players, <=4 overseas, >=1 WK, and allows 0 min bowlers/batters', () => {
     const fullSquad = CANONICAL_PLAYERS.slice(0, 18);
     expect(canFormLegalXI(fullSquad).valid).toBe(true);
 
     const legalXI = buildOptimalLegalXI(fullSquad);
     expect(legalXI).toHaveLength(11);
-    expect(validateMatchXI(legalXI.map((p) => p.id), fullSquad).valid).toBe(true);
+    const legalRes = validateMatchXI(legalXI.map((p) => p.id), fullSquad);
+    expect(legalRes.valid).toBe(true);
+    expect(legalRes.wkCount).toBeGreaterThanOrEqual(1);
 
     // Duplicate player rejected
     const dup = [...legalXI.slice(0, 10).map((p) => p.id), legalXI[0].id];
@@ -58,9 +60,11 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
     expect(validateMatchXI(forged, fullSquad).valid).toBe(false);
 
     // Too many overseas (>=5 OS) rejected
+    const domesticKeepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'WICKET_KEEPER');
     const osHeavySquad = [
       ...CANONICAL_PLAYERS.filter((p) => p.isOverseas).slice(0, 6),
-      ...CANONICAL_PLAYERS.filter((p) => !p.isOverseas).slice(0, 6),
+      domesticKeepers[0],
+      ...CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role !== 'WICKET_KEEPER').slice(0, 5),
     ];
     const fiveOsIds = [
       ...osHeavySquad.filter((p) => p.isOverseas).slice(0, 5),
@@ -70,9 +74,35 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
     expect(osCheck.valid).toBe(false);
     expect(osCheck.overseasCount).toBe(5);
 
-    // Fewer than 5 bowlers rejected
-    const pureBatsOnly = CANONICAL_PLAYERS.filter((p) => p.role === 'BATTER' || p.role === 'WICKET_KEEPER').slice(0, 11);
-    expect(canFormLegalXI(pureBatsOnly).valid).toBe(false);
+    // Zero wicketkeepers rejected (even with balanced batters & bowlers)
+    const noWkSquad = CANONICAL_PLAYERS.filter(
+      (p) => !p.isOverseas && p.role !== 'WICKET_KEEPER' && p.subRole !== 'WK'
+    ).slice(0, 11);
+    expect(canFormLegalXI(noWkSquad).valid).toBe(false);
+    const noWkRes = validateMatchXI(noWkSquad.map((p) => p.id), noWkSquad);
+    expect(noWkRes.valid).toBe(false);
+    expect(noWkRes.wkCount).toBe(0);
+
+    // Zero frontline bowlers & batters-only + 1 WK is ALLOWED (no min batters or min bowlers req)
+    const noBowlerSquad = [
+      domesticKeepers[0],
+      ...CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'BATTER' && p.subRole !== 'WK').slice(0, 10),
+    ];
+    expect(canFormLegalXI(noBowlerSquad).valid).toBe(true);
+    const noBowlerXI = buildOptimalLegalXI(noBowlerSquad);
+    const noBowlerRes = validateMatchXI(noBowlerXI.map((p) => p.id), noBowlerSquad);
+    expect(noBowlerRes.valid).toBe(true);
+    expect(noBowlerRes.wkCount).toBeGreaterThanOrEqual(1);
+
+    // Engine completes cleanly even if a team picks 0 frontline bowlers
+    const simNoBowl = simulateFullMatch({
+      matchId: 'no-bowler-xi-1',
+      seed: 'no-bowler-seed',
+      teamA: { teamCode: 'CSK', xi: noBowlerXI },
+      teamB: xiB,
+    });
+    expect(simNoBowl.phase).toBe('COMPLETED');
+    expect(simNoBowl.result).not.toBeNull();
   });
 
   test('bowler 4-over cap enforced and back-to-back overs by the same bowler are allowed', () => {

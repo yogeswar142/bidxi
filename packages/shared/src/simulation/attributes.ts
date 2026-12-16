@@ -150,8 +150,16 @@ export function deriveSimAttributes(player: Player): SimPlayerAttributes {
     bowlStrike,
     deathSkill,
     fielding,
-    isKeeper: player.role === 'WICKET_KEEPER' || player.subRole === 'WK',
+    isKeeper: isPlayerWicketKeeper(player),
   };
+}
+
+export function isPlayerWicketKeeper(player: Player): boolean {
+  return (
+    player.role === 'WICKET_KEEPER' ||
+    player.subRole === 'WK' ||
+    player.auction?.subRole === 'WK'
+  );
 }
 
 export function toSimPlayer(player: Player): SimPlayer {
@@ -175,13 +183,14 @@ export interface XIValidationResult {
   reasons: string[];
   overseasCount: number;
   bowlerCount: number;
+  wkCount: number;
 }
 
 /**
  * Validates that an XI obeys tournament rules:
  * - Exactly 11 distinct players belonging to the squad
  * - At most 4 overseas players
- * - At least 5 credible bowling options (so 20 overs stay within the 4-over bowler cap)
+ * - At least 1 wicketkeeper (no minimum batters or minimum bowlers requirement)
  */
 export function validateMatchXI(
   xiPlayerIds: ReadonlyArray<string>,
@@ -216,22 +225,25 @@ export function validateMatchXI(
     reasons.push(`Too many overseas players in XI (${overseasCount}/${maxOverseas})`);
   }
 
-  const bowlerCount = resolved.filter((p) => isPlayerCredibleBowler(p)).length;
-  if (bowlerCount < 5) {
-    reasons.push(`At least 5 bowlers needed for 20 overs (${bowlerCount}/5)`);
+  const wkCount = resolved.filter((p) => isPlayerWicketKeeper(p)).length;
+  if (wkCount < 1) {
+    reasons.push('Playing XI must include at least 1 wicketkeeper');
   }
+
+  const bowlerCount = resolved.filter((p) => isPlayerCredibleBowler(p)).length;
 
   return {
     valid: reasons.length === 0,
     reasons,
     overseasCount,
     bowlerCount,
+    wkCount,
   };
 }
 
 /**
  * Checks whether a full squad has ANY legal 11-player XI combination
- * (11 players, <= 4 overseas, >= 5 credible bowlers).
+ * (11 players, <= 4 overseas, >= 1 wicketkeeper; no min batters or bowlers).
  */
 export function canFormLegalXI(squadPlayers: ReadonlyArray<Player>, maxOverseas = 4): XIValidationResult {
   const reasons: string[] = [];
@@ -239,41 +251,53 @@ export function canFormLegalXI(squadPlayers: ReadonlyArray<Player>, maxOverseas 
     reasons.push(`Squad needs at least 11 players (${squadPlayers.length}/11)`);
   }
   const domesticCount = squadPlayers.filter((p) => !p.isOverseas).length;
-  const minDomesticNeeded = 11 - maxOverseas;
+  const minDomesticNeeded = Math.max(0, 11 - maxOverseas);
   if (domesticCount < minDomesticNeeded) {
     reasons.push(`Need at least ${minDomesticNeeded} domestic players for a legal XI (${domesticCount}/${minDomesticNeeded})`);
   }
 
-  // Greedy feasibility check: try maximizing bowlers while staying <= maxOverseas
-  const bowlers = squadPlayers
-    .filter((p) => isPlayerCredibleBowler(p))
+  // Exact feasibility check: pick 1 eligible WK (preferring domestic WK to save OS quota), then fill 10 slots within maxOverseas
+  const keepers = squadPlayers
+    .filter((p) => isPlayerWicketKeeper(p))
     .sort((a, b) => Number(a.isOverseas) - Number(b.isOverseas) || b.auction.overallRating - a.auction.overallRating);
 
-  let pickedBowlers = 0;
+  let wkCount = 0;
   let osUsed = 0;
   const pickedIds = new Set<string>();
-  for (const b of bowlers) {
-    if (pickedBowlers >= 5) break;
-    if (b.isOverseas && osUsed >= maxOverseas) continue;
-    pickedBowlers++;
-    if (b.isOverseas) osUsed++;
-    pickedIds.add(b.id);
+  for (const k of keepers) {
+    if (k.isOverseas && osUsed >= maxOverseas) continue;
+    wkCount = 1;
+    if (k.isOverseas) osUsed++;
+    pickedIds.add(k.id);
+    break;
   }
-  let nonBowlersFilled = 0;
+
   const others = squadPlayers
     .filter((p) => !pickedIds.has(p.id))
     .sort((a, b) => Number(a.isOverseas) - Number(b.isOverseas) || b.auction.overallRating - a.auction.overallRating);
+
+  let nonWkPicked = 0;
+  let pickedBowlers = 0;
+  if (wkCount === 1) {
+    const pickedKeeper = squadPlayers.find((p) => pickedIds.has(p.id));
+    if (pickedKeeper && isPlayerCredibleBowler(pickedKeeper)) pickedBowlers++;
+  }
   for (const p of others) {
-    if (pickedBowlers + nonBowlersFilled >= 11) break;
+    if (wkCount + nonWkPicked >= 11) break;
     if (p.isOverseas && osUsed >= maxOverseas) continue;
-    nonBowlersFilled++;
+    nonWkPicked++;
     if (p.isOverseas) osUsed++;
+    if (isPlayerCredibleBowler(p)) pickedBowlers++;
   }
 
-  if (pickedBowlers < 5) {
-    reasons.push(`Need at least 5 eligible bowlers compatible with the ${maxOverseas}-overseas limit`);
+  if (wkCount < 1) {
+    reasons.push(
+      maxOverseas === 0
+        ? 'Need at least 1 domestic wicketkeeper in the squad'
+        : 'Squad must include at least 1 wicketkeeper for a legal Playing XI'
+    );
   }
-  if (pickedBowlers + nonBowlersFilled < 11 && squadPlayers.length >= 11 && domesticCount >= minDomesticNeeded) {
+  if (wkCount + nonWkPicked < 11 && squadPlayers.length >= 11 && domesticCount >= minDomesticNeeded && wkCount >= 1) {
     reasons.push(`Cannot assemble 11 players within the ${maxOverseas}-overseas limit`);
   }
 
@@ -282,6 +306,7 @@ export function canFormLegalXI(squadPlayers: ReadonlyArray<Player>, maxOverseas 
     reasons,
     overseasCount: Math.min(maxOverseas, squadPlayers.filter((p) => p.isOverseas).length),
     bowlerCount: pickedBowlers,
+    wkCount,
   };
 }
 
@@ -304,12 +329,15 @@ export function buildOptimalLegalXI(squadPlayers: ReadonlyArray<Player>, maxOver
     return true;
   };
 
-  // 1. Top 1 Wicketkeeper
-  for (const p of ranked) {
-    if (p.role === 'WICKET_KEEPER' && tryAdd(p)) break;
+  // 1. Ensure at least 1 Wicketkeeper (respecting overseas cap when domestic WKs are needed)
+  const sortedKeepers = ranked
+    .filter((p) => isPlayerWicketKeeper(p))
+    .sort((a, b) => (maxOverseas === 0 ? Number(a.isOverseas) - Number(b.isOverseas) : b.auction.overallRating - a.auction.overallRating));
+  for (const p of sortedKeepers) {
+    if (tryAdd(p)) break;
   }
 
-  // 2. Ensure at least 5 bowlers (prefer highest OVR bowlers/all-rounders)
+  // 2. Soft preference for up to 5 bowlers for balanced AI lineups (not a hard rule)
   const sortedBowlers = ranked.filter((p) => isPlayerCredibleBowler(p));
   for (const p of sortedBowlers) {
     if (chosen.filter((c) => isPlayerCredibleBowler(c)).length >= 5) break;

@@ -25,3 +25,4 @@ export * from './rules/reconnect';
 export * from './rules/seqTracker';
 export * from './rules/teamRating';
 export * from './simulation';
+export * from './tournament';
