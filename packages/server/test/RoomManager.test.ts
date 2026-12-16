@@ -885,4 +885,40 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
 
     assert.deepEqual(eventClientState, finalSnapshotState);
   });
+
+  test('numbers every room broadcast sequentially and serves REQUEST_RESYNC snapshot at current seq', () => {
+    const room = manager.createRoom('u1', 'XI-SEQ1');
+    const c1 = connectUser(room, 'u1', 'User1');
+    const c2 = connectUser(room, 'u2', 'User2');
+    c1.messages.length = 0;
+
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+
+    const seqs = c1.messages
+      .map((m) => (m as any).seq)
+      .filter((s): s is number => typeof s === 'number');
+    assert.ok(seqs.length >= 6);
+    for (let i = 1; i < seqs.length; i++) {
+      assert.equal(seqs[i], seqs[i - 1] + 1);
+    }
+
+    // Unicast HEARTBEAT_ACK does not carry/increment room seq
+    const beforeLen = c1.messages.length;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'HEARTBEAT', clientSentAt: 500 });
+    assert.equal((c1.messages[beforeLen] as any).seq, undefined);
+
+    // REQUEST_RESYNC returns compacted snapshot stamped at latest seq without advancing room seq
+    const latestSeq = seqs[seqs.length - 1];
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'REQUEST_RESYNC' });
+    const resyncSnap = c1.messages[c1.messages.length - 1] as any;
+    assert.equal(resyncSnap.type, 'ROOM_STATE_SNAPSHOT');
+    assert.equal(resyncSnap.seq, latestSeq);
+
+    // Next broadcast increments to latestSeq + 1
+    room.handleMessage(makeSender('u2', 'User2'), { type: 'VOTE_SKIP' });
+    const nextMsg = c1.messages[c1.messages.length - 1] as any;
+    assert.equal(nextMsg.seq, latestSeq + 1);
+  });
 });

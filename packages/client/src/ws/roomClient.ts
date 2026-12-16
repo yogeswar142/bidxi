@@ -4,6 +4,7 @@ import {
   RoomState,
   AuctionConfig,
   ClockSyncTracker,
+  RoomSequenceTracker,
   applyRoomServerEvent,
   hydrateWireTeamRosters,
 } from '@ipl-mock-auction/shared';
@@ -46,6 +47,8 @@ export class RoomClient {
   private clockSync = new ClockSyncTracker();
   private hasInitialSync = false;
   private localState: RoomState | null = null;
+  private seqTracker = new RoomSequenceTracker();
+  private resyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   public getClockOffsetMs(): number {
     return this.clockSync.getOffsetMs();
@@ -69,6 +72,11 @@ export class RoomClient {
 
   public connect() {
     this.isExplicitlyClosed = false;
+    this.seqTracker.reset();
+    if (this.resyncTimer) {
+      clearTimeout(this.resyncTimer);
+      this.resyncTimer = null;
+    }
 
     const configuredApiUrl = !isRunningInDiscord
       ? import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '')
@@ -231,6 +239,10 @@ export class RoomClient {
     this.isExplicitlyClosed = true;
     this.stopHeartbeat();
     this.stopSyncBurst();
+    if (this.resyncTimer) {
+      clearTimeout(this.resyncTimer);
+      this.resyncTimer = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -241,7 +253,35 @@ export class RoomClient {
     }
   }
 
+  private triggerResync() {
+    this.send({ type: 'REQUEST_RESYNC' });
+    if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.resyncTimer = setTimeout(() => {
+      this.resyncTimer = null;
+      this.seqTracker.clearResyncPending();
+    }, 2000);
+  }
+
   private handleServerMessage(msg: ServerMessage, receiveAtMs = Date.now()) {
+    const msgSeq = typeof (msg as any).seq === 'number' ? ((msg as any).seq as number) : undefined;
+
+    if (msg.type === 'ROOM_STATE_SNAPSHOT') {
+      this.seqTracker.onSnapshot(msgSeq);
+      if (this.resyncTimer) {
+        clearTimeout(this.resyncTimer);
+        this.resyncTimer = null;
+      }
+    } else if (msgSeq !== undefined) {
+      const outcome = this.seqTracker.onEvent(msgSeq);
+      if (outcome === 'IGNORE_DUPLICATE') {
+        return;
+      }
+      if (outcome === 'GAP_DETECTED') {
+        this.triggerResync();
+        return;
+      }
+    }
+
     switch (msg.type) {
       case 'AUTH_OK':
         this.clockSync.reset();

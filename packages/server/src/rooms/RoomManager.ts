@@ -132,6 +132,7 @@ export class MemoryRoom {
   private options: Required<RoomLifecycleOptions>;
   private isDisposed = false;
   private persistence: RoomPersistenceQueue | null = null;
+  private eventSeq = 0;
 
   constructor(
     roomId: string,
@@ -618,6 +619,7 @@ export class MemoryRoom {
         this.sendToUser(userId, {
           type: 'ROOM_STATE_SNAPSHOT',
           state: compactRoomStateForWire(this.state),
+          seq: this.eventSeq,
         });
         this.broadcastParticipantUpdate();
         break;
@@ -922,6 +924,19 @@ export class MemoryRoom {
           type: 'HEARTBEAT_ACK',
           clientSentAt: msg.clientSentAt,
           serverTime: Date.now(),
+        });
+        break;
+      }
+
+      case 'REQUEST_RESYNC': {
+        if (!this.state.participants[userId]) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room before requesting resync.' });
+          return;
+        }
+        this.sendToUser(userId, {
+          type: 'ROOM_STATE_SNAPSHOT',
+          state: compactRoomStateForWire(this.state),
+          seq: this.eventSeq,
         });
         break;
       }
@@ -1709,7 +1724,12 @@ export class MemoryRoom {
   }
 
   public broadcast(msg: ServerMessage) {
-    const stamped = (msg.serverTime !== undefined ? msg : { ...msg, serverTime: Date.now() }) as ServerMessage;
+    this.eventSeq += 1;
+    const stamped = {
+      ...msg,
+      seq: (msg as any).seq ?? this.eventSeq,
+      serverTime: msg.serverTime ?? Date.now(),
+    } as ServerMessage;
     logServerSyncTiming(this.state.roomCode, 'BROADCAST', stamped, this.connections.size);
     for (const conn of this.connections.values()) {
       try {

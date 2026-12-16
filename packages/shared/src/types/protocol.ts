@@ -144,17 +144,18 @@ export type ClientMessage =
   | { type: 'UPDATE_CONFIG'; config: Partial<AuctionConfig> }
   | { type: 'END_AUCTION' }
   | { type: 'LEAVE_ROOM' }
+  | { type: 'REQUEST_RESYNC' }
   | { type: 'HEARTBEAT'; clientSentAt?: number };
 
 // Server -> Client messages
 export type ServerMessage =
   | { type: 'AUTH_OK'; user: AuthUserProfile; serverTime?: number }
   | { type: 'HEARTBEAT_ACK'; clientSentAt?: number; serverTime: number }
-  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState | WireRoomState; serverTime?: number }
-  | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string>; serverTime?: number }
-  | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; serverTime?: number }
-  | { type: 'TEAM_UNCLAIMED'; teamCode: string; serverTime?: number }
-  | { type: 'AUCTION_STARTED'; serverTime?: number }
+  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState | WireRoomState; seq?: number; serverTime?: number }
+  | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string>; seq?: number; serverTime?: number }
+  | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; seq?: number; serverTime?: number }
+  | { type: 'TEAM_UNCLAIMED'; teamCode: string; seq?: number; serverTime?: number }
+  | { type: 'AUCTION_STARTED'; seq?: number; serverTime?: number }
   | {
       type: 'LOT_STARTED';
       lotIndex: number;
@@ -174,9 +175,10 @@ export type ServerMessage =
       isPaused: boolean;
       restoredPauseNotice: boolean;
       pausedRemainingMs: number | null;
+      seq?: number;
       serverTime?: number;
     }
-  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string; serverTime?: number }
+  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string; seq?: number; serverTime?: number }
   | {
       type: 'BID_UPDATE';
       lotNumber: number;
@@ -188,10 +190,11 @@ export type ServerMessage =
       timerRemaining: number;
       lotEndsAt?: number | null;
       skipVotes?: string[];
+      seq?: number;
       serverTime?: number;
     }
-  | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null; serverTime?: number }
-  | { type: 'NEXT_SET_QUEUED'; setCode: string; serverTime?: number }
+  | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null; seq?: number; serverTime?: number }
+  | { type: 'NEXT_SET_QUEUED'; setCode: string; seq?: number; serverTime?: number }
   | { type: 'BID_REJECTED'; reason: string; code?: string; serverTime?: number }
   | ({
       type: 'LOT_SOLD';
@@ -201,14 +204,16 @@ export type ServerMessage =
       winnerName: string | null;
       priceLakhs: number;
       purseRemainingLakhs: number;
+      seq?: number;
       serverTime?: number;
     } & WirePlayerRef)
   | ({
       type: 'LOT_UNSOLD';
       lotNumber: number;
       priceLakhs: number;
+      seq?: number;
       serverTime?: number;
     } & WirePlayerRef)
-  | { type: 'AUCTION_COMPLETED'; summary: any; serverTime?: number }
-  | { type: 'ROOM_DISCARDED'; reason: string; serverTime?: number }
+  | { type: 'AUCTION_COMPLETED'; summary: any; seq?: number; serverTime?: number }
+  | { type: 'ROOM_DISCARDED'; reason: string; seq?: number; serverTime?: number }
   | { type: 'ERROR'; message: string; code?: string; serverTime?: number };

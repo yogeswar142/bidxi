@@ -159,6 +159,7 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
     }
 
     case 'LEAVE_ROOM':
+    case 'REQUEST_RESYNC':
     case 'UNCLAIM_TEAM':
     case 'TOGGLE_READY':
     case 'START_AUCTION':
