@@ -86,6 +86,27 @@ function createInitialRosters(purseCr: number): Record<string, TeamRoster> {
   return rosters;
 }
 
+function isSyncDebugEnabled(): boolean {
+  const raw = process.env.DEBUG_SYNC;
+  return raw === '1' || raw === 'true';
+}
+
+function logServerSyncTiming(roomCode: string, scope: 'BROADCAST' | 'UNICAST', msg: ServerMessage, recipientCount: number) {
+  if (!isSyncDebugEnabled()) return;
+  const bytes = Buffer.byteLength(JSON.stringify(msg), 'utf8');
+  const lotNumber =
+    msg.type === 'BID_UPDATE'
+      ? msg.lotNumber
+      : msg.type === 'ROOM_STATE_SNAPSHOT'
+      ? msg.state.currentLot?.lotNumber
+      : undefined;
+  console.log(
+    `[SYNC_TIMING][SERVER_${scope}] room=${roomCode} type=${msg.type} bytes=${bytes} recipients=${recipientCount} serverTime=${msg.serverTime ?? ''}${
+      lotNumber !== undefined ? ` lot=${lotNumber}` : ''
+    }`
+  );
+}
+
 export class MemoryRoom {
   public state: RoomState;
   public lastActivityAt: number = Date.now();
@@ -1665,9 +1686,11 @@ export class MemoryRoom {
   }
 
   public broadcast(msg: ServerMessage) {
+    const stamped = (msg.serverTime !== undefined ? msg : { ...msg, serverTime: Date.now() }) as ServerMessage;
+    logServerSyncTiming(this.state.roomCode, 'BROADCAST', stamped, this.connections.size);
     for (const conn of this.connections.values()) {
       try {
-        conn.send(msg);
+        conn.send(stamped);
       } catch (e) {
         console.error('Error broadcasting to connection:', e);
       }
@@ -1692,8 +1715,10 @@ export class MemoryRoom {
   public sendToUser(userId: string, msg: ServerMessage) {
     const conn = this.connections.get(userId);
     if (conn) {
+      const stamped = (msg.serverTime !== undefined ? msg : { ...msg, serverTime: Date.now() }) as ServerMessage;
+      logServerSyncTiming(this.state.roomCode, 'UNICAST', stamped, 1);
       try {
-        conn.send(msg);
+        conn.send(stamped);
       } catch (e) {
         console.error(`Error sending to user ${userId}:`, e);
       }

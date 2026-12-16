@@ -18,6 +18,7 @@ import { formatPriceLakhs, IPL_TEAM_COLORS, IPL_TEAM_FULL_NAMES, getReadableTeam
 import { AuthenticatedUser, isRunningInDiscord } from '../discord/sdk';
 import { RoomClient } from '../ws/roomClient';
 import { audioManager } from '../utils/audioManager';
+import { logClientPaintTiming } from '../utils/syncDebug';
 import {
   IconAlert,
   IconBalance,
@@ -144,6 +145,16 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     const tick = setInterval(() => setNowMs(Date.now()), 250);
     return () => clearInterval(tick);
   }, [isMultiplayer, roomState?.isPaused, lotStatus, currentLot?.lotEndsAt]);
+
+  useEffect(() => {
+    if (!isMultiplayer || !currentPlayer) return;
+    logClientPaintTiming({
+      lotNumber,
+      playerId: currentPlayer.id,
+      status: lotStatus,
+      clockOffsetMs: roomClient?.getClockOffsetMs() ?? 0,
+    });
+  }, [isMultiplayer, lotNumber, currentPlayer?.id, lotStatus, currentBidLakhs, roomClient]);
 
   // Determine user's claimed team
   const myTeamCode = useMemo(() => {

@@ -146,13 +146,13 @@ export type ClientMessage =
 
 // Server -> Client messages
 export type ServerMessage =
-  | { type: 'AUTH_OK'; user: AuthUserProfile }
-  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState }
-  | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string> }
-  | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string }
-  | { type: 'TEAM_UNCLAIMED'; teamCode: string }
-  | { type: 'AUCTION_STARTED' }
-  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string }
+  | { type: 'AUTH_OK'; user: AuthUserProfile; serverTime?: number }
+  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState; serverTime?: number }
+  | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string>; serverTime?: number }
+  | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; serverTime?: number }
+  | { type: 'TEAM_UNCLAIMED'; teamCode: string; serverTime?: number }
+  | { type: 'AUCTION_STARTED'; serverTime?: number }
+  | { type: 'HOST_CHANGED'; newHostId: string; newHostUsername: string; serverTime?: number }
   | {
       type: 'BID_UPDATE';
       lotNumber: number;
@@ -164,12 +164,13 @@ export type ServerMessage =
       timerRemaining: number;
       lotEndsAt?: number | null;
       skipVotes?: string[];
+      serverTime?: number;
     }
-  | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null }
-  | { type: 'NEXT_SET_QUEUED'; setCode: string }
-  | { type: 'BID_REJECTED'; reason: string; code?: string }
-  | { type: 'LOT_SOLD'; player: Player; winnerId: string; priceLakhs: number }
-  | { type: 'LOT_UNSOLD'; player: Player }
-  | { type: 'AUCTION_COMPLETED'; summary: any }
-  | { type: 'ROOM_DISCARDED'; reason: string }
-  | { type: 'ERROR'; message: string; code?: string };
+  | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null; serverTime?: number }
+  | { type: 'NEXT_SET_QUEUED'; setCode: string; serverTime?: number }
+  | { type: 'BID_REJECTED'; reason: string; code?: string; serverTime?: number }
+  | { type: 'LOT_SOLD'; player: Player; winnerId: string; priceLakhs: number; serverTime?: number }
+  | { type: 'LOT_UNSOLD'; player: Player; serverTime?: number }
+  | { type: 'AUCTION_COMPLETED'; summary: any; serverTime?: number }
+  | { type: 'ROOM_DISCARDED'; reason: string; serverTime?: number }
+  | { type: 'ERROR'; message: string; code?: string; serverTime?: number };

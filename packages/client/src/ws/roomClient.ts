@@ -1,6 +1,7 @@
 import { ClientMessage, ServerMessage, RoomState, AuctionConfig } from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
 import { getActiveSessionToken } from '../auth/authClient';
+import { recordClientMessageReceive } from '../utils/syncDebug';
 
 export interface RoomClientCallbacks {
   onStateUpdate: (state: RoomState) => void;
@@ -33,6 +34,11 @@ export class RoomClient {
   private heartbeatTimer: any = null;
   private isExplicitlyClosed = false;
   private currentLotNumber: number | null = null;
+  private clockOffsetMs = 0;
+
+  public getClockOffsetMs(): number {
+    return this.clockOffsetMs;
+  }
 
   constructor(
     roomCode: string,
@@ -85,7 +91,23 @@ export class RoomClient {
 
       this.ws.onmessage = (event) => {
         try {
+          const receiveAtMs = Date.now();
+          const rawStr = typeof event.data === 'string' ? event.data : '';
+          const bytes = rawStr ? new TextEncoder().encode(rawStr).length : 0;
           const msg = JSON.parse(event.data) as ServerMessage;
+          recordClientMessageReceive({
+            type: msg.type,
+            bytes,
+            receiveAtMs,
+            serverTime: msg.serverTime,
+            clockOffsetMs: this.clockOffsetMs,
+            lotNumber:
+              msg.type === 'BID_UPDATE'
+                ? msg.lotNumber
+                : msg.type === 'ROOM_STATE_SNAPSHOT'
+                ? msg.state.currentLot?.lotNumber
+                : undefined,
+          });
           this.handleServerMessage(msg);
         } catch (e) {
           console.error('[WS CLIENT] Parse error:', e);
