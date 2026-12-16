@@ -119,24 +119,29 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
 
   const isPastRecord = Boolean(pastAuction);
   const isLiveAuction = Boolean(roomState && roomState.teamRosters);
-  const activeRoster = roomState?.teamRosters?.[selectedTeam];
+  const activeRoster = roomState?.teamRosters?.[selectedTeam] ?? pastAuction?.teamRosters?.[selectedTeam];
 
-  // If live room, use real acquired players; if past auction, use past players; else practice fallback
+  // If live/archived room has teamRosters, use real acquired players (never IRL default sample teams);
+  // only fall back to sample IPL players in pure sample preview mode (no roomState and no pastAuction).
   const signedItems = useMemo(() => {
+    if (activeRoster) {
+      return activeRoster.players || [];
+    }
     if (isPastRecord && pastAuction) {
       if (selectedTeam === pastAuction.teamCode) {
         return pastAuction.players || [];
       }
+      return [];
     }
-    if (isLiveAuction && activeRoster) {
-      return activeRoster.players || [];
+    if (isLiveAuction) {
+      return [];
     }
     // Practice preview fallback: filter sample franchise players
     return players
       .filter((p) => p.iplTeams.includes(selectedTeam))
       .slice(0, 11)
       .map((p) => ({ player: p, priceLakhs: p.auction.basePriceLakhs }));
-  }, [isPastRecord, pastAuction, isLiveAuction, activeRoster, selectedTeam, players]);
+  }, [activeRoster, isPastRecord, pastAuction, isLiveAuction, selectedTeam, players]);
 
   // Group into tactical formation slots
   const batters = signedItems.filter((item) => item.player.role === 'BATTER');
@@ -146,18 +151,24 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
   const bowlers = signedItems.filter((item) => item.player.role === 'BOWLER');
 
   // Compute metrics
-  const maxSquadLimit = roomState?.config?.maxSquadSize ?? roomState?.config?.minSquadSize ?? 18;
+  const maxSquadLimit =
+    roomState?.config?.maxSquadSize ??
+    pastAuction?.config?.maxSquadSize ??
+    roomState?.config?.minSquadSize ??
+    pastAuction?.config?.minSquadSize ??
+    18;
   const targetSquad = maxSquadLimit;
-  const overseasLimit = roomState?.config?.maxOverseas ?? 8;
+  const overseasLimit = roomState?.config?.maxOverseas ?? pastAuction?.config?.maxOverseas ?? 8;
   const overseasCount = signedItems.filter(
     (item) => item.player.country !== 'India' && item.player.country !== 'IND'
   ).length;
 
-  const purseRemainingCr = isPastRecord && pastAuction && selectedTeam === pastAuction.teamCode
-    ? (pastAuction.purseRemainingLakhs / 100).toFixed(2)
-    : activeRoster
+  const maxPurseCr = roomState?.config?.startingPurseCr ?? pastAuction?.startingPurseCr ?? 100;
+  const purseRemainingCr = activeRoster
     ? (activeRoster.purseRemainingLakhs / 100).toFixed(2)
-    : '100.00';
+    : isPastRecord && pastAuction && selectedTeam === pastAuction.teamCode
+    ? (pastAuction.purseRemainingLakhs / 100).toFixed(2)
+    : maxPurseCr.toFixed(2);
 
   const totalSpentLakhs = signedItems.reduce((acc, curr) => acc + curr.priceLakhs, 0);
   const totalSpentCr = (totalSpentLakhs / 100).toFixed(2);
@@ -171,7 +182,6 @@ export const SquadPitchView: React.FC<SquadPitchViewProps> = ({
 
   const currentFranchise = IPL_TEAMS.find((t) => t.code === selectedTeam) || IPL_TEAMS[0];
   const currentAccent = getReadableTeamTextColor(currentFranchise.code, currentFranchise.color);
-  const maxPurseCr = roomState?.config?.startingPurseCr ?? 100;
   const purseRatio = Math.max(0, Math.min(1, parseFloat(purseRemainingCr) / maxPurseCr));
   const pursePercent = Math.round(purseRatio * 100);
 

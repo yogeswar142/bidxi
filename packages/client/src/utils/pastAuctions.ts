@@ -1,4 +1,4 @@
-import { Player } from '@ipl-mock-auction/shared';
+import { AuctionConfig, Player, TeamRatingResult, TeamRoster } from '@ipl-mock-auction/shared';
 
 export interface PastAuctionRecord {
   roomCode: string;
@@ -11,6 +11,11 @@ export interface PastAuctionRecord {
     player: Player;
     priceLakhs: number;
   }>;
+  config?: AuctionConfig;
+  teamAssignments?: Record<string, string>;
+  teamRosters?: Record<string, TeamRoster>;
+  teamRatings?: TeamRatingResult[];
+  hasTournament?: boolean;
 }
 
 const STORAGE_KEY_PREFIX = 'bidxi_past_auctions';

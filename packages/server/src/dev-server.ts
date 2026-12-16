@@ -23,6 +23,7 @@ import {
   IRoomsRepository,
   MemoryRoomsRepository,
   MongoRoomsRepository,
+  deserializeDocumentToRoomState,
 } from './db/roomsRepository.js';
 import { RoomPersistenceQueue } from './db/roomPersistence.js';
 import { closeMongoPool, getMongoDb, isMongoConfigured } from './db/mongo.js';
@@ -477,11 +478,23 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
         return;
       }
       const room = roomManager.getRoomByCode(code);
-      if (!room) {
+      if (room) {
+        sendJson(res, 200, { success: true, state: compactRoomStateForWire(room.state) });
+        return;
+      }
+
+      const persistedDoc = await roomsRepo.findByCode(code).catch(() => null);
+      if (!persistedDoc) {
         sendJson(res, 404, { code: 'ROOM_NOT_FOUND', error: 'Room not found' });
         return;
       }
-      sendJson(res, 200, { success: true, state: compactRoomStateForWire(room.state) });
+
+      const restoredState = deserializeDocumentToRoomState(persistedDoc);
+      sendJson(res, 200, {
+        success: true,
+        archived: persistedDoc.status === 'COMPLETED',
+        state: compactRoomStateForWire(restoredState),
+      });
       return;
     }
 

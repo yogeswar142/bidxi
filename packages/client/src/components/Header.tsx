@@ -18,6 +18,7 @@ interface HeaderProps {
   isHost?: boolean;
   roomPhase?: RoomState['phase'];
   hasTournament?: boolean;
+  isPastRoom?: boolean;
   onOpenHostSettings?: () => void;
 }
 
@@ -32,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   isHost = false,
   roomPhase,
   hasTournament = false,
+  isPastRoom = false,
   onOpenHostSettings,
 }) => {
   const { volume, isMuted, toggleMute } = useAudio();
@@ -66,14 +68,16 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         ) : (
           <nav className={styles.navTabs} aria-label="Auction sections">
-            <button
-              type="button"
-              className={`${styles.navTab} ${activeScreen === 'WAR_ROOM' ? styles.navTabActive : ''}`}
-              onClick={() => onScreenChange('WAR_ROOM')}
-            >
-              <span className={styles.tabFull}>TEAMS</span>
-              <span className={styles.tabShort}>TEAMS</span>
-            </button>
+            {!isPastRoom && (
+              <button
+                type="button"
+                className={`${styles.navTab} ${activeScreen === 'WAR_ROOM' ? styles.navTabActive : ''}`}
+                onClick={() => onScreenChange('WAR_ROOM')}
+              >
+                <span className={styles.tabFull}>TEAMS</span>
+                <span className={styles.tabShort}>TEAMS</span>
+              </button>
+            )}
             {roomPhase !== 'LOBBY' && (
               <button
                 type="button"
@@ -102,7 +106,7 @@ export const Header: React.FC<HeaderProps> = ({
               <span className={styles.tabFull}>SQUAD</span>
               <span className={styles.tabShort}>SQUAD</span>
             </button>
-            {isHost && onOpenHostSettings && (
+            {isHost && !isPastRoom && onOpenHostSettings && (
               <button
                 type="button"
                 className={`${styles.navTab} ${styles.hostSettingsTab}`}

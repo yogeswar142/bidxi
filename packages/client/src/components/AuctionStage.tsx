@@ -83,8 +83,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   const [hostTimerNotice, setHostTimerNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // If live room state is provided, use authoritative server lot; else fallback to solo practice mode
-  const isMultiplayer = Boolean(roomState && roomState.currentLot);
+  // If roomState is provided, stay in multiplayer/archived state (even if currentLot is absent on completed rooms)
+  const isMultiplayer = Boolean(roomState);
   const hasConnectedDiscord =
     isRunningInDiscord ||
     user?.accountType === 'discord' ||
@@ -133,8 +133,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   const displayLot = isPreReveal && lastRevealedLotRef.current ? lastRevealedLotRef.current : currentLot;
   const isWaitingFirstReveal = isPreReveal && !lastRevealedLotRef.current;
 
-  const currentPlayer = isMultiplayer && displayLot
-    ? displayLot.player
+  const currentPlayer = isMultiplayer
+    ? (displayLot?.player ?? null)
     : practiceLots[soloIndex] || players[0];
 
   const currentBidLakhs = isMultiplayer && displayLot
@@ -236,7 +236,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     isMultiplayer && user && roomState?.participants?.[user.id]?.role === 'SPECTATOR'
   );
 
-  const isAuctionCompleted = roomState?.phase === 'COMPLETED' && !roomState?.tournament;
+  const isAuctionCompleted = roomState?.phase === 'COMPLETED' || roomState?.phase === 'TOURNAMENT';
 
   const myTeamWarning = useMemo(() => {
     if (!isMultiplayer || !myTeamCode || !roomState || isSpectator) return null;
@@ -253,12 +253,12 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   }, [isMultiplayer, myTeamCode, roomState, myRoster, isSpectator]);
 
   const tournamentEligibility = useMemo(() => {
-    if (!roomState || roomState.phase !== 'COMPLETED') return null;
+    if (!roomState || (roomState.phase !== 'COMPLETED' && roomState.phase !== 'TOURNAMENT')) return null;
     return roomState.tournamentEligibility ?? evaluateTournamentRoomEligibility(roomState);
   }, [roomState]);
 
   const finalRankings: TeamRatingResult[] = useMemo(() => {
-    if (!roomState || roomState.phase !== 'COMPLETED') return [];
+    if (!roomState || (roomState.phase !== 'COMPLETED' && roomState.phase !== 'TOURNAMENT')) return [];
     if (Array.isArray(roomState.teamRatings) && roomState.teamRatings.length > 0) {
       return roomState.teamRatings;
     }
@@ -572,6 +572,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
       }
     } else {
       // Solo Practice Mode
+      if (!currentPlayer) return;
       if (!highestBidderTeam) {
         // Skip lot immediately as UNSOLD
         setSoloStatus('UNSOLD');
@@ -702,7 +703,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showUpcomingModal]);
 
-  if (!currentPlayer) {
+  if (!currentPlayer && !isAuctionCompleted) {
     return <div className={styles.stageContainer}>No players found in auction pool.</div>;
   }
 
@@ -906,7 +907,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
             </div>
             <div className={styles.feedItemDetails}>
               <span className={styles.feedPlayerNameLive}>
-                {currentPlayer.name} (LOT #{lotNumber})
+                {currentPlayer?.name || 'Active Player'} (LOT #{lotNumber})
               </span>
               <span className={styles.feedBidderText}>
                 {isMyBid ? 'Held by YOU' : highestBidderUsername ? `by ${highestBidderUsername}` : `by ${highestBidderTeam}`}
@@ -1011,14 +1012,15 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
       <div className={styles.stageFloodlights} aria-hidden="true" />
       {isFinalThree && <div className={styles.stageUrgencyEdges} aria-hidden="true" />}
 
+      {!isAuctionCompleted && currentPlayer && (
       <div className={styles.stageContent}>
-        {/* Left Column: Live Bids & History */}
+        {/* Left Column: Your Team Status */}
         <aside className={styles.panel}>
           <div className={styles.panelHeader}>
-            <span className={styles.panelTitle}>LIVE BIDS</span>
-            <span className={`${styles.panelTag} tabular-nums`}>LOT #{lotNumber}</span>
+            <span className={styles.panelTitle}>YOUR TEAM</span>
+            <span className={styles.panelTag}>STATUS</span>
           </div>
-          {renderBidHistory()}
+          {renderTeamHUD()}
         </aside>
 
         {/* Center Stage: Hero Player on Lit Podium & Bid Controls */}
@@ -1395,18 +1397,18 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
             <button
               type="button"
               className={styles.mobileQuickBtn}
-              onClick={() => setMobileDrawer('FEED')}
-            >
-              <IconHistory size={15} />
-              <span>HISTORY</span>
-            </button>
-            <button
-              type="button"
-              className={styles.mobileQuickBtn}
               onClick={() => setMobileDrawer('WAR_ROOM')}
             >
               <IconShield size={15} />
               <span className="tabular-nums">SQUAD (₹{purseRemainingCr} Cr)</span>
+            </button>
+            <button
+              type="button"
+              className={styles.mobileQuickBtn}
+              onClick={() => setMobileDrawer('FEED')}
+            >
+              <IconHistory size={15} />
+              <span>HISTORY</span>
             </button>
           </div>
 
@@ -1548,15 +1550,16 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
           </div>
         </main>
 
-        {/* Right Column: Your Team Status */}
+        {/* Right Column: Live Bids & History */}
         <aside className={styles.panel}>
           <div className={styles.panelHeader}>
-            <span className={styles.panelTitle}>YOUR TEAM</span>
-            <span className={styles.panelTag}>STATUS</span>
+            <span className={styles.panelTitle}>LIVE BIDS</span>
+            <span className={`${styles.panelTag} tabular-nums`}>LOT #{lotNumber}</span>
           </div>
-          {renderTeamHUD()}
+          {renderBidHistory()}
         </aside>
       </div>
+      )}
 
       {/* Mobile Drawer Modals */}
       {mobileDrawer !== 'NONE' && (
@@ -1717,9 +1720,9 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
         </div>
       )}
 
-      {/* Auction Concluded Celebration & Dynamic Franchise Rankings Modal */}
+      {/* Auction Concluded Celebration & Dynamic Franchise Rankings View */}
       {isAuctionCompleted && (
-        <div className={styles.modalOverlay}>
+        <div className={styles.concludedStageWrap}>
           <div
             className={
               finalRankings.length > 0 ? styles.concludedLeaderboardCard : styles.concludedModalCard
@@ -2029,7 +2032,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               </div>
             )}
 
-            {tournamentEligibility && (
+            {tournamentEligibility && !roomState?.tournament && (
               <div
                 className={`${styles.tournamentGateCard} ${
                   tournamentEligibility.eligible

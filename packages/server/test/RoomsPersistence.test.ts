@@ -22,6 +22,7 @@ import {
   MemoryRoomsRepository,
   MongoRoomsRepository,
   RoomDocument,
+  extractPastRoomSummary,
   serializeRoomStateToDocument,
 } from '../src/db/roomsRepository.js';
 import { RoomPersistenceQueue } from '../src/db/roomPersistence.js';
@@ -856,4 +857,31 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
       }
     );
   }
+
+  test('extractPastRoomSummary preserves all franchises teamRosters and config for past room inspection', () => {
+    const mgr = new RoomManager({ celebrationDelayMs: 0, revealDelayMs: 0 });
+    const room = mgr.createRoom('u1', 'XI-PAST9', { startingPurseCr: 100, minSquadSize: 5, maxSquadSize: 5, maxOverseas: 2 });
+    const send1 = { userId: 'u1', username: 'Host', accountType: 'guest' as const, isVerified: true };
+    const send2 = { userId: 'u2', username: 'Rival', accountType: 'guest' as const, isVerified: true };
+    room.addConnection('u1', { userId: 'u1', send: () => {} });
+    room.addConnection('u2', { userId: 'u2', send: () => {} });
+    room.handleMessage(send1, { type: 'JOIN_ROOM', roomCode: 'XI-PAST9', user: { id: 'u1', username: 'Host' } });
+    room.handleMessage(send2, { type: 'JOIN_ROOM', roomCode: 'XI-PAST9', user: { id: 'u2', username: 'Rival' } });
+    room.handleMessage(send1, { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(send2, { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.state.teamRosters.CSK.players = [{ player: CANONICAL_PLAYERS[0], priceLakhs: 500 }];
+    room.state.teamRosters.CSK.purseRemainingLakhs = 9500;
+    room.state.teamRosters.MI.players = [{ player: CANONICAL_PLAYERS[1], priceLakhs: 400 }];
+    room.state.teamRosters.MI.purseRemainingLakhs = 9600;
+    room.endAuction();
+
+    const doc = room.toPersistenceDocument(true);
+    const summary = extractPastRoomSummary(doc, 'u1');
+    assert.ok(summary);
+    assert.equal(summary.teamCode, 'CSK');
+    assert.equal(summary.teamRosters?.CSK.players[0].player.id, CANONICAL_PLAYERS[0].id);
+    assert.equal(summary.teamRosters?.MI.players[0].player.id, CANONICAL_PLAYERS[1].id);
+    assert.equal(summary.teamRosters?.MI.purseRemainingLakhs, 9600);
+    assert.equal(summary.config?.maxSquadSize, 5);
+  });
 });

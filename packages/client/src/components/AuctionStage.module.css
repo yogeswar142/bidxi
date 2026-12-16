@@ -2678,3 +2678,15 @@
   color: var(--text-primary);
   flex-shrink: 0;
 }
+
+.concludedStageWrap {
+  position: relative;
+  z-index: 20;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-md);
+}

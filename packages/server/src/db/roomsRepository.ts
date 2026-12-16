@@ -147,6 +147,11 @@ export interface PastRoomSummary {
   startingPurseCr: number;
   purseRemainingLakhs: number;
   players: Array<{ player: Player; priceLakhs: number }>;
+  config?: AuctionConfig;
+  teamAssignments?: Record<string, string>;
+  teamRosters?: Record<string, TeamRoster>;
+  teamRatings?: TeamRatingResult[];
+  hasTournament?: boolean;
 }
 
 export interface IRoomsRepository {
@@ -446,22 +451,35 @@ export function extractPastRoomSummary(doc: RoomDocument, userId: string): PastR
   const teamCode = participant?.teamCode;
   if (!teamCode) return null;
 
-  const roster = doc.snapshot.teamRosters?.[teamCode];
-  const players = (roster?.players || [])
-    .map((item) => {
-      const player = PLAYER_BY_ID.get(item.playerId);
-      return player ? { player, priceLakhs: item.priceLakhs } : null;
-    })
-    .filter((x): x is { player: Player; priceLakhs: number } => Boolean(x));
+  const teamRosters: Record<string, TeamRoster> = {};
+  for (const [code, compactRoster] of Object.entries(doc.snapshot.teamRosters || {})) {
+    const hydratedPlayers = (compactRoster?.players || [])
+      .map((item) => {
+        const player = PLAYER_BY_ID.get(item.playerId);
+        return player ? { player, priceLakhs: item.priceLakhs } : null;
+      })
+      .filter((x): x is { player: Player; priceLakhs: number } => Boolean(x));
+    teamRosters[code] = {
+      teamCode: code,
+      purseRemainingLakhs: compactRoster?.purseRemainingLakhs ?? doc.config.startingPurseCr * 100,
+      players: hydratedPlayers,
+    };
+  }
 
+  const ownRoster = teamRosters[teamCode];
   return {
     roomCode: doc.code,
     timestamp: (doc.finishedAt || doc.updatedAt).getTime(),
     teamCode,
     teamName: participant.teamName || teamCode,
     startingPurseCr: doc.config.startingPurseCr,
-    purseRemainingLakhs: roster?.purseRemainingLakhs ?? doc.config.startingPurseCr * 100,
-    players,
+    purseRemainingLakhs: ownRoster?.purseRemainingLakhs ?? doc.config.startingPurseCr * 100,
+    players: ownRoster?.players || [],
+    config: doc.config,
+    teamAssignments: doc.teamAssignments || {},
+    teamRosters,
+    ...(doc.snapshot.teamRatings ? { teamRatings: doc.snapshot.teamRatings } : {}),
+    hasTournament: Boolean(doc.snapshot.tournament),
   };
 }
 
