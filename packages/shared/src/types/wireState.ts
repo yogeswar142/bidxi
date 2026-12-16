@@ -204,6 +204,7 @@ export function hydrateWireRoomState(wire: any): any {
 
   return {
     ...wire,
+    ...(wire.activeMatches ? { activeMatches: { ...wire.activeMatches } } : {}),
     teamRosters: hydrateWireTeamRosters(wire.teamRosters || {}),
     soldLog: hydratedSoldLog,
     ...(hydratedLot !== undefined ? { currentLot: hydratedLot } : {}),

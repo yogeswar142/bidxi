@@ -80,6 +80,7 @@ interface RuntimeMatch {
   xiPrepEndsAt: number | null;
   turnEndsAt: number | null;
   revealEndsAt: number | null;
+  revealBallCount: number;
   pausedRemainingMs: number | null;
   pausedRevealRemainingMs: number | null;
   submittedXIs: Record<string, string[]>;
@@ -247,6 +248,7 @@ export class TournamentMatchRunner {
         xiPrepEndsAt: null,
         turnEndsAt: null,
         revealEndsAt: null,
+        revealBallCount: 0,
         pausedRemainingMs: restoredRem,
         pausedRevealRemainingMs: null,
         submittedXIs: { ...(p.submittedXIs || {}) },
@@ -481,10 +483,17 @@ export class TournamentMatchRunner {
 
     const eligibleBowlers = getEligibleBowlers(m.simState, innings);
     if (!eligibleBowlers.some((b) => b.id === bowlerId)) {
+      const isConsecutive = !innings.isSuperOver && innings.lastOverBowlerId === bowlerId;
+      const stats = innings.bowlers[bowlerId];
+      const maxedOut = Boolean(stats && stats.legalBalls >= innings.maxBowlerOvers * 6);
       this.callbacks.sendToUser(userId, {
         type: 'ERROR',
         code: 'INVALID_BOWLER',
-        message: 'Selected bowler is not eligible or has exhausted the over limit.',
+        message: maxedOut
+          ? `Bowler has already completed the maximum ${innings.maxBowlerOvers} overs.`
+          : isConsecutive
+          ? 'A bowler cannot bowl consecutive overs.'
+          : 'Selected bowler is not eligible in this innings.',
       });
       return;
     }
@@ -706,6 +715,7 @@ export class TournamentMatchRunner {
       xiPrepEndsAt: now + prepMs,
       turnEndsAt: null,
       revealEndsAt: null,
+      revealBallCount: 0,
       pausedRemainingMs: null,
       pausedRevealRemainingMs: null,
       submittedXIs: {},
@@ -772,6 +782,7 @@ export class TournamentMatchRunner {
     m.turnState = 'OVER_LOCK';
     m.xiPrepEndsAt = null;
     m.revealEndsAt = null;
+    m.revealBallCount = 0;
     m.pausedRemainingMs = null;
     m.pausedRevealRemainingMs = null;
     m.battingLock = null;
@@ -862,7 +873,14 @@ export class TournamentMatchRunner {
 
     const out = simulateOverSegment(sim, input);
     const wireBalls = out.balls.map(toWireBallEvent);
-    m.recentBalls = wireBalls;
+    const sameOverPrev =
+      wireBalls.length > 0 &&
+      m.recentBalls.length > 0 &&
+      m.recentBalls[0].innings === wireBalls[0].innings &&
+      Boolean(m.recentBalls[0].isSuperOver) === Boolean(wireBalls[0].isSuperOver) &&
+      m.recentBalls[0].over === wireBalls[0].over;
+    m.recentBalls = sameOverPrev ? [...m.recentBalls, ...wireBalls] : wireBalls;
+    m.revealBallCount = wireBalls.length;
     m.battingLock = null;
     m.bowlingLock = null;
 
@@ -977,6 +995,7 @@ export class TournamentMatchRunner {
       phase: sim.phase,
       turnEndsAt: m.turnEndsAt,
       revealEndsAt: m.revealEndsAt,
+      revealBallCount: m.revealBallCount,
       battingLocked: false,
       bowlingLocked: false,
       inningsDelta,
@@ -1028,7 +1047,15 @@ export class TournamentMatchRunner {
         placement: innings.currentOverLegalBalls > 0 ? innings.currentOverPlacement : ai.placement,
         ...(nextBatter ? { nextBatterId: nextBatter } : {}),
       });
-      m.recentBalls = out.balls.map(toWireBallEvent);
+      const wireBalls = out.balls.map(toWireBallEvent);
+      const sameOverPrev =
+        wireBalls.length > 0 &&
+        m.recentBalls.length > 0 &&
+        m.recentBalls[0].innings === wireBalls[0].innings &&
+        Boolean(m.recentBalls[0].isSuperOver) === Boolean(wireBalls[0].isSuperOver) &&
+        m.recentBalls[0].over === wireBalls[0].over;
+      m.recentBalls = sameOverPrev ? [...m.recentBalls, ...wireBalls] : wireBalls;
+      m.revealBallCount = wireBalls.length;
     }
 
     m.turnState = 'COMPLETED';
@@ -1170,6 +1197,7 @@ export class TournamentMatchRunner {
       xiPrepEndsAt: m.xiPrepEndsAt,
       turnEndsAt: m.turnEndsAt,
       revealEndsAt: m.revealEndsAt,
+      revealBallCount: m.revealBallCount,
       pausedRemainingMs: m.pausedRemainingMs,
       xiSubmitted: {
         teamA: Boolean(m.submittedXIs[m.teamACode]),

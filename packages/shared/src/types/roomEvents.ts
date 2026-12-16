@@ -430,6 +430,14 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
           }
         : null;
 
+      const sameOverPrev =
+        msg.balls.length > 0 &&
+        m.recentBalls.length > 0 &&
+        m.recentBalls[0].innings === msg.balls[0].innings &&
+        Boolean(m.recentBalls[0].isSuperOver) === Boolean(msg.balls[0].isSuperOver) &&
+        m.recentBalls[0].over === msg.balls[0].over;
+      const nextRecentBalls = sameOverPrev ? [...m.recentBalls, ...msg.balls] : msg.balls;
+
       return {
         ...prev,
         activeMatches: {
@@ -441,12 +449,14 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
             phase: msg.phase,
             turnEndsAt: msg.turnEndsAt,
             ...(msg.revealEndsAt !== undefined ? { revealEndsAt: msg.revealEndsAt } : { revealEndsAt: null }),
+            revealBallCount: msg.revealBallCount ?? msg.balls.length,
             battingLocked: msg.battingLocked,
             bowlingLocked: msg.bowlingLocked,
             [delta.inningsKey]: updatedInnings,
             ...(msg.newInnings
               ? {
                   [msg.newInnings.key]: msg.newInnings.state,
+                  ...(msg.newInnings.key === 'superOver1' ? { superOver2: null } : {}),
                   ...(msg.newInnings.superOverCount !== undefined
                     ? { superOverCount: msg.newInnings.superOverCount }
                     : {}),
@@ -455,7 +465,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
             overSummaries: msg.overSummary
               ? [...m.overSummaries, msg.overSummary]
               : m.overSummaries,
-            recentBalls: msg.balls,
+            recentBalls: nextRecentBalls,
           },
         },
       };

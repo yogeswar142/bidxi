@@ -13,6 +13,7 @@ import {
   TOURNAMENT_MIN_WK_XI,
   TOURNAMENT_XI_SIZE,
   buildOptimalLegalXI,
+  getEligibleBowlersForInnings,
   isPlayerWicketKeeper,
   toSimPlayer,
   validateMatchXI,
@@ -73,6 +74,20 @@ function formatOversText(legalBalls: number): string {
   const ov = Math.floor(legalBalls / 6);
   const rem = legalBalls % 6;
   return `${ov}.${rem}`;
+}
+
+function formatPitchLabel(pitch: MatchPublicState['pitch']): string {
+  switch (pitch) {
+    case 'FLAT':
+      return 'Flat Pitch';
+    case 'SPIN_FRIENDLY':
+      return 'Spin-Friendly Pitch';
+    case 'SEAMING':
+      return 'Seaming Pitch';
+    case 'BALANCED':
+    default:
+      return 'Balanced Pitch';
+  }
 }
 
 function formatBallChip(b: BallEvent): { label: string; tone: 'dot' | 'run' | 'four' | 'six' | 'wicket' | 'extra' } {
@@ -404,27 +419,18 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     return Math.max(0, Math.ceil((deadline - serverNowMs) / 1000));
   }, [selectedMatch, roomState.isPaused, isRevealingOver, revealSecondsLeft, serverNowMs]);
 
-  // Eligible bowlers for the live bowling team (mirrors shared getEligibleBowlers)
+  // Eligible bowlers for the live bowling team (uses shared getEligibleBowlersForInnings)
   const eligibleBowlers = useMemo(() => {
     if (!selectedMatch || !activeInnings || selectedMatch.phase === 'XI_PREP') return [];
     const xiIds = selectedMatch.submittedXIs?.[activeInnings.bowlingTeamCode] || [];
-    const maxBalls = activeInnings.maxBowlerOvers * 6;
     const xiPlayers = xiIds
       .map((id) => resolveMatchPlayer(id))
       .filter((p): p is Player => Boolean(p));
-
-    const credible = xiPlayers.filter((p) => {
-      const sim = toSimPlayer(p);
-      if (!sim.attrs.canBowl) return false;
-      const stats = activeInnings.bowlers?.[p.id];
-      return !stats || stats.legalBalls < maxBalls;
-    });
-    if (credible.length > 0) return credible;
-
-    return xiPlayers.filter((p) => {
-      const stats = activeInnings.bowlers?.[p.id];
-      return !stats || stats.legalBalls < maxBalls;
-    });
+    const playerBySimId = new Map(xiPlayers.map((p) => [p.id, p]));
+    const simPlayers = xiPlayers.map((p) => toSimPlayer(p));
+    return getEligibleBowlersForInnings(simPlayers, activeInnings)
+      .map((sp) => playerBySimId.get(sp.id))
+      .filter((p): p is Player => Boolean(p));
   }, [selectedMatch, activeInnings, allRosterPlayerById]);
 
   const currentTurnKey = selectedMatch ? `${selectedMatch.matchId}:${selectedMatch.turnId}` : null;
@@ -812,27 +818,57 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
             <tbody>
               {batters.map((bat) => {
                 const sr = bat.balls > 0 ? ((bat.runs * 100) / bat.balls).toFixed(1) : '0.0';
+                const hasNotBatted =
+                  !bat.isOut &&
+                  bat.balls === 0 &&
+                  bat.runs === 0 &&
+                  (inn.unusedBatterIds || []).includes(bat.playerId);
+                const statusText = bat.isOut
+                  ? bat.dismissalText || bat.dismissalType || 'out'
+                  : hasNotBatted
+                  ? inn.completed
+                    ? 'did not bat'
+                    : 'yet to bat'
+                  : 'not out';
                 return (
                   <tr key={bat.playerId}>
                     <td>
                       <div className={styles.scorecardNameCell}>
                         <strong>
                           {bat.name}
-                          {!bat.isOut ? '*' : ''}
+                          {!bat.isOut && !hasNotBatted ? '*' : ''}
                         </strong>
-                        <span className={styles.dismissalSubText}>
-                          {bat.isOut ? bat.dismissalText || bat.dismissalType || 'out' : 'not out'}
-                        </span>
+                        <span className={styles.dismissalSubText}>{statusText}</span>
                       </div>
                     </td>
-                    <td className={`${styles.standingPts} tabular-nums`}>{bat.runs}</td>
-                    <td className="tabular-nums">{bat.balls}</td>
-                    <td className="tabular-nums">{bat.fours}</td>
-                    <td className="tabular-nums">{bat.sixes}</td>
-                    <td className="tabular-nums">{sr}</td>
+                    <td className={`${styles.standingPts} tabular-nums`}>
+                      {hasNotBatted ? '-' : bat.runs}
+                    </td>
+                    <td className="tabular-nums">{hasNotBatted ? '-' : bat.balls}</td>
+                    <td className="tabular-nums">{hasNotBatted ? '-' : bat.fours}</td>
+                    <td className="tabular-nums">{hasNotBatted ? '-' : bat.sixes}</td>
+                    <td className="tabular-nums">{hasNotBatted ? '-' : sr}</td>
                   </tr>
                 );
               })}
+              {(() => {
+                const ext = inn.extras || { wides: 0, noBalls: 0, byes: 0, legByes: 0 };
+                const totalExtras = ext.wides + ext.noBalls + ext.byes + ext.legByes;
+                return (
+                  <tr>
+                    <td colSpan={6} className={styles.dismissalSubText}>
+                      Extras: <strong className="tabular-nums">{totalExtras}</strong>{' '}
+                      <span className="tabular-nums">
+                        (w {ext.wides}, nb {ext.noBalls}, b {ext.byes}, lb {ext.legByes})
+                      </span>{' '}
+                      · Total:{' '}
+                      <strong className="tabular-nums">
+                        {inn.runs}/{inn.wickets} ({formatOversText(inn.legalBalls)} ov)
+                      </strong>
+                    </td>
+                  </tr>
+                );
+              })()}
             </tbody>
           </table>
         </div>
@@ -1499,19 +1535,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         /* Stage 2 Live Match Cockpit & Ball-by-Ball Reveal */
         (() => {
           const allBalls = selectedMatch.recentBalls || [];
-          const revealStartMs =
-            selectedMatch.revealEndsAt && allBalls.length > 0
-              ? selectedMatch.revealEndsAt - allBalls.length * REVEAL_MS_PER_BALL
-              : serverNowMs;
-          const revealedCount = isRevealingOver
-            ? Math.max(
-                1,
-                Math.min(allBalls.length, Math.floor((serverNowMs - revealStartMs) / REVEAL_MS_PER_BALL) + 1)
-              )
-            : allBalls.length;
-
-          const visibleBalls = allBalls.slice(0, revealedCount);
-          const latestBall = visibleBalls.length > 0 ? visibleBalls[visibleBalls.length - 1] : null;
           const displayInnings = isRevealingOver
             ? resolveRevealTargetInnings(selectedMatch, allBalls) ?? activeInnings
             : activeInnings;
@@ -1525,6 +1548,36 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
               </div>
             );
           }
+
+          const inningsMatchingBalls = allBalls.filter(
+            (b) =>
+              b.innings === displayInnings.inningsNumber &&
+              Boolean(b.isSuperOver) === Boolean(displayInnings.isSuperOver)
+          );
+          const batchCount = Math.max(
+            1,
+            Math.min(allBalls.length, selectedMatch.revealBallCount ?? allBalls.length)
+          );
+          const priorCount = Math.max(0, allBalls.length - batchCount);
+          const batchBalls = allBalls.slice(priorCount);
+          const revealStartMs =
+            selectedMatch.revealEndsAt && batchBalls.length > 0
+              ? selectedMatch.revealEndsAt - batchBalls.length * REVEAL_MS_PER_BALL
+              : serverNowMs;
+          const revealedInBatch = isRevealingOver
+            ? Math.max(
+                1,
+                Math.min(
+                  batchBalls.length,
+                  Math.floor((serverNowMs - revealStartMs) / REVEAL_MS_PER_BALL) + 1
+                )
+              )
+            : batchBalls.length;
+
+          const visibleBalls = isRevealingOver
+            ? [...allBalls.slice(0, priorCount), ...batchBalls.slice(0, revealedInBatch)]
+            : inningsMatchingBalls;
+          const latestBall = visibleBalls.length > 0 ? visibleBalls[visibleBalls.length - 1] : null;
 
           const dispRuns = isRevealingOver && latestBall ? latestBall.scoreAfter : displayInnings.runs;
           const dispWickets = isRevealingOver && latestBall ? latestBall.wicketsAfter : displayInnings.wickets;
@@ -1561,9 +1614,14 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
               activeInnings.unusedBatterIds.length > 0
           );
 
+          const matchingOverSummaries = selectedMatch.overSummaries.filter(
+            (ov) =>
+              ov.innings === displayInnings.inningsNumber &&
+              Boolean(ov.isSuperOver) === Boolean(displayInnings.isSuperOver)
+          );
           const latestOverSummary =
-            selectedMatch.overSummaries.length > 0
-              ? selectedMatch.overSummaries[selectedMatch.overSummaries.length - 1]
+            matchingOverSummaries.length > 0
+              ? matchingOverSummaries[matchingOverSummaries.length - 1]
               : null;
 
           const isDecisionSubmitting = Boolean(currentTurnKey && submittingTurnKey === currentTurnKey);
@@ -1584,7 +1642,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
                             : '2ND INNINGS · CHASE'}
                         </span>
                         <span className={styles.pitchPill}>
-                          {selectedMatch.pitch || 'BALANCED'} PITCH
+                          {formatPitchLabel(selectedMatch.pitch)}
                         </span>
                         {selectedMatch.dewSecondInnings && displayInnings.inningsNumber === 2 && (
                           <span className={styles.dewPill}>DEW</span>
@@ -1656,9 +1714,11 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
                     <div className={styles.overFeedHeader}>
                       <span className={styles.overFeedLabel}>
                         {isRevealingOver
-                          ? `LIVE BALL REVEAL (${revealedCount}/${allBalls.length})`
+                          ? `LIVE BALL REVEAL (${visibleBalls.length}/${allBalls.length})`
                           : visibleBalls.length > 0
                           ? `OVER ${visibleBalls[0].over} BALLS`
+                          : displayInnings.target !== null
+                          ? 'CHASE READY'
                           : 'MATCH READY'}
                       </span>
                       {latestOverSummary && !isRevealingOver && (
@@ -1698,6 +1758,8 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
                       {latestBall?.commentary ||
                         (latestOverSummary?.summaryLine
                           ? latestOverSummary.summaryLine
+                          : displayInnings.target !== null
+                          ? `Target ${displayInnings.target} runs in ${displayInnings.maxOvers} overs — captains submit opening over tactics and bowler.`
                           : 'Both XIs locked — captains submit opening over tactics and bowler.')}
                     </div>
                   </div>
@@ -1943,7 +2005,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
                                 const bowledOv = stats ? formatOversText(stats.legalBalls) : '0.0';
                                 const sim = toSimPlayer(b);
                                 const active = selectedBowlerId === b.id;
-                                const bowledLast = b.id === activeInnings.lastOverBowlerId;
                                 return (
                                   <button
                                     key={b.id}
@@ -1957,9 +2018,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
                                       setSelectedBowlerId(b.id);
                                     }}
                                   >
-                                    <span className={styles.pickCardName}>
-                                      {b.name} {bowledLast ? '(Last Ov)' : ''}
-                                    </span>
+                                    <span className={styles.pickCardName}>{b.name}</span>
                                     <span className={`${styles.pickCardMeta} tabular-nums`}>
                                       {sim.attrs.bowlingKind} · {bowledOv}/{activeInnings.maxBowlerOvers} ov
                                       {stats ? ` · ${stats.wickets}/${stats.runsConceded}` : ''}

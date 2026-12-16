@@ -250,21 +250,31 @@ export function getMatchPhaseForOver(overOneBased: number): MatchPhase {
   return 'DEATH';
 }
 
-export function getEligibleBowlers(state: MatchSimState, innings: InningsState): SimPlayer[] {
-  const bowlingTeam = getTeamSetup(state, innings.bowlingTeamCode);
+export function getEligibleBowlersForInnings(
+  bowlingXI: ReadonlyArray<SimPlayer>,
+  innings: Pick<InningsState, 'isSuperOver' | 'lastOverBowlerId' | 'maxBowlerOvers' | 'bowlers'>
+): SimPlayer[] {
   const maxBalls = innings.maxBowlerOvers * 6;
-  const credible = bowlingTeam.xi.filter((p) => {
-    if (!p.attrs.canBowl) return false;
+  const notConsecutive = (p: SimPlayer) => innings.isSuperOver || p.id !== innings.lastOverBowlerId;
+
+  const credible = bowlingXI.filter((p) => {
+    if (!p.attrs.canBowl || !notConsecutive(p)) return false;
     const stats = innings.bowlers[p.id];
     return !stats || stats.legalBalls < maxBalls;
   });
   if (credible.length > 0) return credible;
 
-  // Emergency safety net if somehow <5 canBowl players exist and all capped out
-  return bowlingTeam.xi.filter((p) => {
+  // Emergency fallback when <5 canBowl players exist or remaining bowler bowled last over
+  return bowlingXI.filter((p) => {
+    if (!notConsecutive(p)) return false;
     const stats = innings.bowlers[p.id];
     return !stats || stats.legalBalls < maxBalls;
   });
+}
+
+export function getEligibleBowlers(state: MatchSimState, innings: InningsState): SimPlayer[] {
+  const bowlingTeam = getTeamSetup(state, innings.bowlingTeamCode);
+  return getEligibleBowlersForInnings(bowlingTeam.xi, innings);
 }
 
 export function autoSelectBowler(state: MatchSimState, innings: InningsState): SimPlayer {
@@ -291,10 +301,6 @@ export function autoSelectBowler(state: MatchSimState, innings: InningsState): S
       aScore = aScore * 0.4 + a.attrs.deathSkill * 0.65;
       bScore = bScore * 0.4 + b.attrs.deathSkill * 0.65;
     }
-
-    // Small penalty for back-to-back fatigue so AI spreads spells naturally while staying allowed
-    if (a.id === innings.lastOverBowlerId) aScore -= 4.5;
-    if (b.id === innings.lastOverBowlerId) bScore -= 4.5;
 
     // Gentle nudge to avoid leaving top bowler unused late while preserving best death overs
     if (phase !== 'DEATH' && aBalls >= 18) aScore -= 3;
@@ -439,8 +445,12 @@ export function startSecondInnings(state: MatchSimState): void {
 
 function startNextSuperOver(state: MatchSimState): void {
   state.superOverCount += 1;
-  // Team batting second in main match bats first in Super Over
-  const soBatFirstCode = state.innings2 ? state.innings2.battingTeamCode : state.bowlingFirstCode;
+  // Team batting second in previous completed innings (2nd innings, or prev Super Over 2nd) bats first
+  const soBatFirstCode = state.superOver2
+    ? state.superOver2.battingTeamCode
+    : state.innings2
+    ? state.innings2.battingTeamCode
+    : state.bowlingFirstCode;
   const soBowlFirstCode = soBatFirstCode === state.teamA.teamCode ? state.teamB.teamCode : state.teamA.teamCode;
   state.superOver1 = createInningsState({
     inningsNumber: 1,
@@ -583,18 +593,53 @@ function dismissalToCommentaryKind(d: DismissalType): CommentaryEventKind {
   }
 }
 
-function formatDismissalText(d: DismissalType, bowlerShort: string, keeperShort?: string): string {
+function pickWeightedFielder(
+  candidates: ReadonlyArray<SimPlayer>,
+  rng: SeededRng
+): SimPlayer | undefined {
+  if (candidates.length === 0) return undefined;
+  const weights = candidates.map((p) => Math.max(10, p.attrs.fielding));
+  return candidates[rng.weightedIndex(weights)];
+}
+
+function pickCatchFielder(
+  bowlingXI: ReadonlyArray<SimPlayer>,
+  bowler: SimPlayer,
+  keeper: SimPlayer | undefined,
+  templateId: string,
+  rng: SeededRng
+): SimPlayer {
+  if (templateId === 'CAUGHT_06') {
+    return bowler;
+  }
+  if ((templateId === 'CAUGHT_02' || templateId === 'CAUGHT_14') && keeper) {
+    return keeper;
+  }
+  const outfielders = bowlingXI.filter((p) => p.id !== bowler.id && !p.attrs.isKeeper);
+  const nonBowlers = bowlingXI.filter((p) => p.id !== bowler.id);
+  return pickWeightedFielder(outfielders, rng) ?? pickWeightedFielder(nonBowlers, rng) ?? bowler;
+}
+
+function formatDismissalText(
+  d: DismissalType,
+  bowlerShort: string,
+  fielderShort?: string,
+  keeperShort?: string
+): string {
   switch (d) {
     case 'BOWLED':
       return `b ${bowlerShort}`;
     case 'CAUGHT':
-      return `c field b ${bowlerShort}`;
+      if (fielderShort && fielderShort === bowlerShort) {
+        return `c & b ${bowlerShort}`;
+      }
+      return `c ${fielderShort ?? keeperShort ?? 'Sub'} b ${bowlerShort}`;
     case 'LBW':
       return `lbw b ${bowlerShort}`;
     case 'STUMPED':
       return `st ${keeperShort ?? 'wk'} b ${bowlerShort}`;
     case 'RUN_OUT':
-      return `run out`;
+      return fielderShort ? `run out (${fielderShort})` : 'run out';
   }
 }
 
@@ -622,7 +667,6 @@ function simulateSingleDelivery(
   const bowlerStats = innings.bowlers[bowler.id];
   const batterBallsFaced = batterStats?.balls ?? 0;
   const bowlerCompletedOvers = Math.floor((bowlerStats?.legalBalls ?? 0) / 6);
-  const isBackToBackOver = innings.lastOverBowlerId === bowler.id;
   const fieldingFactor = clamp((bowlingTeam.xi.reduce((s, p) => s + p.attrs.fielding, 0) / bowlingTeam.xi.length - 70) / 100, -0.15, 0.15);
 
   const triggeredTraits: PlayerTrait[] = [];
@@ -656,7 +700,6 @@ function simulateSingleDelivery(
   // Context adjustments to bowler effectiveness
   if (bowlerCompletedOvers === 2) bowlEffective -= 1.2; // 3rd over mild workload
   if (bowlerCompletedOvers >= 3) bowlEffective -= 2.6; // 4th over fatigue
-  if (isBackToBackOver && !innings.isSuperOver) bowlEffective -= 2.4; // Back-to-back consecutive over accuracy dip
 
   if (state.pitch === 'SPIN_FRIENDLY') {
     bowlEffective += bowler.attrs.bowlingKind === 'SPIN' ? 3.8 : -1.5;
@@ -679,10 +722,6 @@ function simulateSingleDelivery(
   // Baseline ~2.7% wide, ~0.55% no-ball -> keeps total extras (~3.8% w/ byes & LB) cleanly in 3%-5% target!
   let wideProb = 0.0255 - (bowler.attrs.bowlAccuracy - 68) * 0.00022;
   let noBallProb = 0.0052 - (bowler.attrs.bowlAccuracy - 68) * 0.00008;
-  if (isBackToBackOver) {
-    wideProb += 0.005;
-    noBallProb += 0.002;
-  }
   if (innings.inningsNumber === 2 && state.dewSecondInnings) {
     wideProb += 0.004;
   }
@@ -987,6 +1026,7 @@ function simulateSingleDelivery(
     }
 
     if (nbRunOut) {
+      const nbFielder = pickWeightedFielder(bowlingTeam.xi, rng) ?? bowler;
       innings.wickets += 1;
       innings.currentOverWickets += 1;
       innings.partnershipRuns = 0;
@@ -994,7 +1034,7 @@ function simulateSingleDelivery(
       if (batterStats) {
         batterStats.isOut = true;
         batterStats.dismissalType = 'RUN_OUT';
-        batterStats.dismissalText = 'run out';
+        batterStats.dismissalText = formatDismissalText('RUN_OUT', bowler.shortName, nbFielder.shortName, keeper?.shortName);
       }
     }
 
@@ -1002,8 +1042,11 @@ function simulateSingleDelivery(
       swapStrike(innings);
     }
 
-    const vars = makeVars(totalRuns, `${overNumber - 1}.${innings.currentOverLegalBalls}`);
+    const vars = makeVars(totalRuns, `${overNumber - 1}.${innings.currentOverLegalBalls}`, nbRunOut ? 'RUN_OUT' : undefined);
     const picked = pickCommentaryTemplate('NO_BALL', vars, state.recentTemplateIds, rng);
+    const nbCommentary = nbRunOut
+      ? `${picked.text} Wait — run out! ${batter.shortName} is caught short of the crease!`
+      : picked.text;
 
     const ev: BallEvent = {
       seq: state.ballSeq,
@@ -1036,7 +1079,7 @@ function simulateSingleDelivery(
       extraTemplateIds: [],
       ...(triggeredTraits.length ? { triggeredTraits } : {}),
       vars,
-      commentary: picked.text,
+      commentary: nbCommentary,
     };
 
     if (nbRunOut) {
@@ -1108,12 +1151,6 @@ function simulateSingleDelivery(
     innings.partnershipRuns = 0;
     innings.partnershipBalls = 0;
 
-    if (batterStats) {
-      batterStats.isOut = true;
-      batterStats.dismissalType = dismissal;
-      batterStats.bowlerId = dismissal === 'RUN_OUT' ? undefined : bowler.id;
-      batterStats.dismissalText = formatDismissalText(dismissal, bowler.shortName, keeper?.shortName);
-    }
     if (bowlerStats) {
       bowlerStats.dots += 1;
       if (dismissal !== 'RUN_OUT') {
@@ -1130,6 +1167,20 @@ function simulateSingleDelivery(
     const vars = makeVars(0, `${overNumber - 1}.${innings.currentOverLegalBalls}`, dismissal);
     const picked = pickCommentaryTemplate(kind, vars, state.recentTemplateIds, rng);
     const commentary = renderCommentaryFromIds(kind, picked.templateId, extraIds, vars);
+
+    const fielder =
+      dismissal === 'CAUGHT'
+        ? pickCatchFielder(bowlingTeam.xi, bowler, keeper, picked.templateId, rng)
+        : dismissal === 'RUN_OUT'
+        ? pickWeightedFielder(bowlingTeam.xi, rng)
+        : undefined;
+
+    if (batterStats) {
+      batterStats.isOut = true;
+      batterStats.dismissalType = dismissal;
+      batterStats.bowlerId = dismissal === 'RUN_OUT' ? undefined : bowler.id;
+      batterStats.dismissalText = formatDismissalText(dismissal, bowler.shortName, fielder?.shortName, keeper?.shortName);
+    }
 
     // Striker departed -> vacant until batter selection
     innings.strikerId = null;
@@ -1358,6 +1409,9 @@ export function simulateOverSegment(
     throw new Error(`Bowler ${input.bowlerId} is not in ${bowlingTeam.teamCode} XI`);
   }
   const bowlerStats = innings.bowlers[bowler.id];
+  if (innings.currentOverLegalBalls === 0 && !innings.isSuperOver && innings.lastOverBowlerId === bowler.id) {
+    throw new Error(`Bowler ${bowler.name} cannot bowl consecutive overs`);
+  }
   if (innings.currentOverLegalBalls === 0 && bowlerStats && bowlerStats.legalBalls >= innings.maxBowlerOvers * 6) {
     throw new Error(`Bowler ${bowler.name} has already bowled maximum ${innings.maxBowlerOvers} overs`);
   }
@@ -1427,7 +1481,7 @@ export function simulateOverSegment(
 
   // Finalize Over Summary if all 6 legal balls completed OR innings finished mid-over
   if (inningsCompleted || innings.currentOverLegalBalls === 6) {
-    const completedOverNumber = Math.floor((innings.legalBalls - 1) / 6) + 1;
+    const completedOverNumber = innings.legalBalls > 0 ? Math.floor((innings.legalBalls - 1) / 6) + 1 : 1;
     const isFullOver = innings.currentOverLegalBalls === 6;
     const isMaiden = isFullOver && innings.currentOverRuns - innings.currentOverExtras === 0 && innings.currentOverExtras === 0;
 

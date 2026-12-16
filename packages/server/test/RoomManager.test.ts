@@ -4,6 +4,7 @@ import http from 'node:http';
 import { WebSocket } from 'ws';
 import {
   CANONICAL_PLAYERS,
+  CANONICAL_PLAYER_BY_ID,
   ClientMessage,
   IPL_TEAM_CODES,
   ServerMessage,
@@ -13,6 +14,9 @@ import {
   compactRoomStateForWire,
   applyRoomServerEvent,
   fromWirePlayerRef,
+  buildOptimalLegalXI,
+  getEligibleBowlersForInnings,
+  toSimPlayer,
   RoomState,
 } from '@ipl-mock-auction/shared';
 import { RoomManager, RoomConnection, MemoryRoom } from '../src/rooms/RoomManager.js';
@@ -1338,9 +1342,15 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     // Other 4 parallel matches remained untouched (no bulk override)
     assert.equal(spectatorConn.messages.filter((m) => m.type === 'TOURNAMENT_MATCH_COMPLETED').length, 1);
 
-    // Measure exact serialized wire sizes across 10 teams / 5 parallel matches (play 3 overs on Match 1 too)
+    // Measure exact serialized wire sizes across 10 teams / 5 parallel matches (play 2 more overs on Match 1 alternating eligible bowlers)
+    const activeM1 = defaultRoom.state.activeMatches![m1Id];
+    const usedLast = activeM1.innings1?.lastOverBowlerId;
+    const altBowlers = bowlXi.filter((p) => p.id !== usedLast);
     for (let o = 0; o < 2; o++) {
-      const curTurn = defaultRoom.state.activeMatches![m1Id].turnId;
+      const curMatch = defaultRoom.state.activeMatches![m1Id];
+      const curTurn = curMatch.turnId;
+      const pickedBowler =
+        altBowlers.find((p) => p.id !== curMatch.innings1?.lastOverBowlerId)?.id ?? bowlXi[7].id;
       defaultRoom.handleMessage(makeSender(batUid), {
         type: 'SUBMIT_BATTING_TACTIC',
         matchId: m1Id,
@@ -1351,7 +1361,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
         type: 'SUBMIT_BOWLING_PLAN',
         matchId: m1Id,
         turnId: curTurn,
-        bowlerId: bowlXi[6].id,
+        bowlerId: pickedBowler,
         placement: 'Balanced',
       });
       if (defaultRoom.state.activeMatches![m1Id].turnState === 'BATTER_LOCK') {
@@ -1539,5 +1549,348 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     assert.ok(typeof overRes.revealEndsAt === 'number' && overRes.revealEndsAt > beforeResolve + overRes.balls.length * 1000);
     const expectedMinTurnMs = overRes.turnState === 'BATTER_LOCK' ? 9_500 : 14_500;
     assert.ok(overRes.turnEndsAt - overRes.revealEndsAt >= expectedMinTurnMs, 'Next decision timer must not start until revealEndsAt');
+  });
+
+  test('real HTTP + WebSocket server rejects consecutive & >4-over bowlers, completes full 20-over match and 4-team playoff tournament cleanly', async () => {
+    const keepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'WICKET_KEEPER');
+    const pool = CANONICAL_PLAYERS.filter((p) => !p.isOverseas);
+
+    // 1. Verify production default timers on MemoryRoom directly (60s XI prep / 15s over lock / 10s next batter)
+    const prodRoom = manager.createRoom('u0', 'XI-PROD');
+    assert.equal((prodRoom as any).options.xiPrepSeconds, 60);
+    assert.equal((prodRoom as any).options.matchTurnSeconds, 15);
+    assert.equal((prodRoom as any).options.nextBatterSeconds, 10);
+    manager.deleteRoom('XI-PROD');
+
+    // 2. Boot real HTTP + WebSocket server (in-memory repos so zero Atlas writes)
+    const { server: httpServer, wss } = createAuctionHttpServer();
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const wsBase = `ws://127.0.0.1:${addr.port}`;
+
+    const teams = ['CSK', 'MI', 'RCB', 'KKR'] as const;
+    const users: Array<{ token: string; userId: string; teamCode: string; ws?: WsTestClient; state?: RoomState | null }> = [];
+
+    try {
+
+      for (let i = 0; i < teams.length; i++) {
+        const auth = await httpRequest(httpServer, 'POST', '/api/auth/guest', {
+          guestId: `gst_trncap0000${i}`,
+          guestSecret: `${i}`.repeat(40),
+          displayName: `Capt_${teams[i]}`,
+        });
+        assert.equal(auth.status, 201);
+        users.push({ token: auth.data.token, userId: auth.data.user.userId, teamCode: teams[i] });
+      }
+
+      const createRes = await httpRequest(
+        httpServer,
+        'POST',
+        '/api/rooms',
+        { config: { startingPurseCr: 200, bidTimerSeconds: 15, minSquadSize: 11, maxSquadSize: 18, maxOverseas: 4 } },
+        users[0].token
+      );
+      assert.equal(createRes.status, 200);
+      const roomCode = createRes.data.roomCode as string;
+      const room = manager.getRoomByCode(roomCode)!;
+
+      for (const u of users) {
+        const ws = new WsTestClient(`${wsBase}/api/ws?roomCode=${roomCode}`);
+        await ws.waitForOpen();
+        ws.send({ type: 'AUTH', token: u.token });
+        await ws.nextMessage((m) => m.type === 'AUTH_OK');
+        ws.send({ type: 'JOIN_ROOM', roomCode, user: { id: u.userId, username: `Capt_${u.teamCode}` } });
+        const snap = await ws.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT');
+        u.state = applyRoomServerEvent(null, snap);
+        ws.send({ type: 'CLAIM_TEAM', teamCode: u.teamCode });
+        await ws.nextMessage((m) => m.type === 'TEAM_CLAIMED');
+        u.ws = ws;
+      }
+
+      // Seed 4 balanced legal squads cleanly without writing to production DB
+      room.handleMessage(makeSender(users[0].userId), { type: 'START_AUCTION' });
+      const toPlayers = (list: typeof CANONICAL_PLAYERS) =>
+        buildOptimalLegalXI(list).map((sp) => CANONICAL_PLAYER_BY_ID.get(sp.id)!);
+      const squads: Record<string, typeof CANONICAL_PLAYERS> = {
+        CSK: toPlayers([keepers[0], ...pool.slice(0, 18)]),
+        MI: toPlayers([keepers[1], ...pool.slice(18, 36)]),
+        RCB: toPlayers([keepers[2], ...pool.slice(36, 54)]),
+        KKR: toPlayers([keepers[3], ...pool.slice(54, 72)]),
+      };
+      for (const tc of teams) {
+        room.state.teamRosters[tc].players = squads[tc].map((player) => ({ player, priceLakhs: 20 }));
+      }
+      room.endAuction();
+      assert.equal(room.state.phase, 'COMPLETED');
+
+      // Start tournament via WS from host
+      users[0].ws!.send({ type: 'START_TOURNAMENT' });
+      const trnStarted = (await users[0].ws!.nextMessage((m) => m.type === 'TOURNAMENT_STARTED')) as any;
+      for (const u of users) {
+        u.state = applyRoomServerEvent(
+          u.state!,
+          (await (u.userId === users[0].userId
+            ? Promise.resolve(trnStarted)
+            : u.ws!.nextMessage((m) => m.type === 'TOURNAMENT_STARTED')))
+        );
+      }
+
+      const activeFixtures = Object.values(trnStarted.activeMatches) as any[];
+      assert.equal(activeFixtures.length, 2, '4 teams must launch 2 Round 1 matches in parallel');
+      const m1 = activeFixtures.find((m) => m.teamACode === 'CSK' || m.teamBCode === 'CSK')!;
+      const m2 = activeFixtures.find((m) => m.matchId !== m1.matchId)!;
+
+      // Helper to drain pending WS messages for a captain
+      const syncCaptain = (u: (typeof users)[number]) => {
+        while (u.ws!.queue.length > 0) {
+          const msg = u.ws!.queue.shift()!;
+          if (msg.type !== 'HEARTBEAT_ACK' && msg.type !== 'ERROR') {
+            u.state = applyRoomServerEvent(u.state!, msg);
+          }
+        }
+      };
+
+      const expectMsg = async (client: WsTestClient, pred: (m: ServerMessage) => boolean, label: string) => {
+        try {
+          return (await client.nextMessage(pred, 2500)) as any;
+        } catch {
+          throw new Error(
+            `Timed out waiting for ${label}; queued=${JSON.stringify(
+              client.queue.map((m: any) => (m.type === 'ERROR' ? `${m.type}:${m.code}:${m.message}` : m.type))
+            )}`
+          );
+        }
+      };
+
+      // Submit XI for both teams in Match 1 over WS
+      const capA = users.find((u) => u.teamCode === m1.teamACode)!;
+      const capB = users.find((u) => u.teamCode === m1.teamBCode)!;
+      capA.ws!.send({ type: 'SUBMIT_MATCH_XI', matchId: m1.matchId, turnId: 0, playerIds: squads[capA.teamCode].map((p) => p.id) });
+      capB.ws!.send({ type: 'SUBMIT_MATCH_XI', matchId: m1.matchId, turnId: 0, playerIds: squads[capB.teamCode].map((p) => p.id) });
+      await expectMsg(capA.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_A');
+      await expectMsg(capB.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_B');
+      syncCaptain(capA);
+      syncCaptain(capB);
+      // Re-pull latest state via JSON wire snapshot just like a reconnecting browser
+      const snapWire = JSON.parse(JSON.stringify(compactRoomStateForWire(room.state)));
+      capA.state = hydrateWireRoomState(snapWire);
+      capB.state = hydrateWireRoomState(JSON.parse(JSON.stringify(compactRoomStateForWire(room.state))));
+
+      // Verify server rejects consecutive bowler after Over 1 AND >4 overs by same bowler over WS!
+      let testedConsecutiveReject = false;
+      let testedOver4Reject = false;
+      let over1BowlerId = '';
+      let over1BowlerCount = 0;
+      let safety = 0;
+
+      while (capA.state!.activeMatches?.[m1.matchId] && safety++ < 200) {
+        // Stay comfortably below dev-server's 30-msgs / 2s WS rate limiter across 40+ turns
+        await new Promise((r) => setTimeout(r, 75));
+        const liveMatch = capA.state!.activeMatches![m1.matchId];
+        const inn =
+          liveMatch.phase === 'SUPER_OVER_SECOND'
+            ? liveMatch.superOver2!
+            : liveMatch.phase === 'SUPER_OVER_FIRST'
+            ? liveMatch.superOver1!
+            : liveMatch.phase === 'SECOND_INNINGS'
+            ? liveMatch.innings2!
+            : liveMatch.innings1!;
+
+        const batCap = inn.battingTeamCode === capA.teamCode ? capA : capB;
+        const bowlCap = inn.bowlingTeamCode === capA.teamCode ? capA : capB;
+
+        if (liveMatch.turnState === 'BATTER_LOCK') {
+          const prevBallsBeforeWicket = [...liveMatch.recentBalls];
+          const nextBatId = inn.unusedBatterIds[0];
+          batCap.ws!.send({ type: 'SUBMIT_NEXT_BATTER', matchId: m1.matchId, turnId: liveMatch.turnId, playerId: nextBatId });
+          const nextRes = await expectMsg(
+            capA.ws!,
+            (m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1.matchId,
+            `BATTER_LOCK_RES_A_turn=${liveMatch.turnId}`
+          );
+          await expectMsg(
+            capB.ws!,
+            (m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1.matchId,
+            `BATTER_LOCK_RES_B_turn=${liveMatch.turnId}`
+          );
+          capA.state = applyRoomServerEvent(capA.state!, nextRes);
+          capB.state = applyRoomServerEvent(capB.state!, nextRes);
+          if (nextRes.balls.length > 0 && prevBallsBeforeWicket.length > 0 && prevBallsBeforeWicket[0].over === nextRes.balls[0].over && prevBallsBeforeWicket[0].innings === nextRes.balls[0].innings) {
+            assert.equal(
+              capA.state!.activeMatches![m1.matchId].recentBalls.length,
+              prevBallsBeforeWicket.length + nextRes.balls.length,
+              'Client recentBalls must preserve pre-wicket deliveries in the same over'
+            );
+            assert.equal(capA.state!.activeMatches![m1.matchId].revealBallCount, nextRes.balls.length);
+          }
+          continue;
+        }
+
+        const xiBowlSim = squads[inn.bowlingTeamCode].map(toSimPlayer);
+        const eligible = getEligibleBowlersForInnings(xiBowlSim, inn);
+        assert.ok(eligible.length > 0);
+        if (inn.lastOverBowlerId && !inn.isSuperOver) {
+          assert.equal(eligible.some((b) => b.id === inn.lastOverBowlerId), false);
+        }
+
+        // Test server WS rejection of consecutive bowler right after Over 1!
+        if (!testedConsecutiveReject && inn.inningsNumber === 1 && !inn.isSuperOver && inn.lastOverBowlerId && inn.currentOverLegalBalls === 0) {
+          testedConsecutiveReject = true;
+          bowlCap.ws!.send({
+            type: 'SUBMIT_BOWLING_PLAN',
+            matchId: m1.matchId,
+            turnId: liveMatch.turnId,
+            bowlerId: inn.lastOverBowlerId,
+            placement: 'Balanced',
+          });
+          const err = await expectMsg(bowlCap.ws!, (m) => m.type === 'ERROR', 'CONSECUTIVE_ERR');
+          assert.equal(err.code, 'INVALID_BOWLER');
+          assert.match(err.message, /consecutive/i);
+        }
+
+        // Pick over1BowlerId whenever eligible until reaching 4 overs, then prove server rejects 5th over!
+        let chosenBowlerId = eligible[0].id;
+        if (inn.inningsNumber === 1 && !inn.isSuperOver) {
+          if (!over1BowlerId) {
+            over1BowlerId = eligible[0].id;
+            over1BowlerCount = 1;
+          } else if (over1BowlerCount < 4 && eligible.some((b) => b.id === over1BowlerId)) {
+            chosenBowlerId = over1BowlerId;
+            over1BowlerCount++;
+          } else if (
+            over1BowlerCount === 4 &&
+            !testedOver4Reject &&
+            inn.currentOverLegalBalls === 0 &&
+            inn.lastOverBowlerId !== over1BowlerId
+          ) {
+            testedOver4Reject = true;
+            bowlCap.ws!.send({
+              type: 'SUBMIT_BOWLING_PLAN',
+              matchId: m1.matchId,
+              turnId: liveMatch.turnId,
+              bowlerId: over1BowlerId,
+              placement: 'Balanced',
+            });
+            const err = await expectMsg(bowlCap.ws!, (m) => m.type === 'ERROR', 'OVER4_ERR');
+            assert.equal(err.code, 'INVALID_BOWLER');
+            assert.match(err.message, /maximum 4 overs/i);
+          }
+        }
+
+        const lastBallBatter =
+          (inn.strikerId === null || inn.nonStrikerId === null) && inn.unusedBatterIds.length > 0
+            ? inn.unusedBatterIds[0]
+            : undefined;
+        batCap.ws!.send({
+          type: 'SUBMIT_BATTING_TACTIC',
+          matchId: m1.matchId,
+          turnId: liveMatch.turnId,
+          tactic: 'Loft',
+          ...(lastBallBatter ? { nextBatterId: lastBallBatter } : {}),
+        });
+        bowlCap.ws!.send({
+          type: 'SUBMIT_BOWLING_PLAN',
+          matchId: m1.matchId,
+          turnId: liveMatch.turnId,
+          bowlerId: chosenBowlerId,
+          placement: 'Balanced',
+        });
+
+        const overMsg = await expectMsg(
+          capA.ws!,
+          (m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1.matchId,
+          `OVER_RES_A_turn=${liveMatch.turnId}_phase=${liveMatch.phase}`
+        );
+        await expectMsg(
+          capB.ws!,
+          (m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1.matchId,
+          `OVER_RES_B_turn=${liveMatch.turnId}_phase=${liveMatch.phase}`
+        );
+        capA.state = applyRoomServerEvent(capA.state!, overMsg);
+        capB.state = applyRoomServerEvent(capB.state!, overMsg);
+
+        if (overMsg.phase === 'COMPLETED') {
+          const finMatch = capA.state!.activeMatches![m1.matchId]!;
+          assert.ok(finMatch.innings1 && finMatch.innings2);
+          assert.equal(finMatch.innings2.battingTeamCode, finMatch.innings1.bowlingTeamCode);
+          assert.equal(finMatch.innings2.bowlingTeamCode, finMatch.innings1.battingTeamCode);
+          for (const innState of [finMatch.innings1, finMatch.innings2]) {
+            const sumBatRuns = Object.values(innState.batters).reduce((s, b) => s + b.runs, 0);
+            const sumBatBalls = Object.values(innState.batters).reduce((s, b) => s + b.balls, 0);
+            const totExt = innState.extras.wides + innState.extras.noBalls + innState.extras.byes + innState.extras.legByes;
+            assert.equal(innState.runs, sumBatRuns + totExt);
+            assert.equal(sumBatBalls, innState.legalBalls + innState.extras.noBalls);
+            assert.equal(
+              Object.values(innState.bowlers).reduce((s, b) => s + b.legalBalls, 0),
+              innState.legalBalls
+            );
+            for (const bw of Object.values(innState.bowlers)) {
+              assert.ok(bw.legalBalls <= 24);
+            }
+            for (const bt of Object.values(innState.batters)) {
+              if (bt.isOut) {
+                assert.equal(/^c field\b/i.test(bt.dismissalText || ''), false);
+              }
+            }
+          }
+          for (const innNo of [1, 2] as const) {
+            const ovs = finMatch.overSummaries.filter((o) => o.innings === innNo && !o.isSuperOver);
+            for (let k = 1; k < ovs.length; k++) {
+              assert.notEqual(
+                ovs[k].bowlerId,
+                ovs[k - 1].bowlerId,
+                `Consecutive bowler in inn=${innNo}: ov ${ovs[k - 1].overNumber} (${ovs[k - 1].bowlerId}) -> ov ${ovs[k].overNumber} (${ovs[k].bowlerId}) | ${JSON.stringify(ovs.map((x) => `${x.overNumber}:${x.bowlerId}`))}`
+              );
+            }
+          }
+          const doneA = await expectMsg(capA.ws!, (m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m1.matchId, 'MATCH_DONE_A');
+          await expectMsg(capB.ws!, (m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m1.matchId, 'MATCH_DONE_B');
+          capA.state = applyRoomServerEvent(capA.state!, doneA);
+          capB.state = applyRoomServerEvent(capB.state!, doneA);
+          break;
+        }
+      }
+
+      assert.equal(testedConsecutiveReject, true, 'Should have verified WS rejection of consecutive overs');
+      assert.equal(testedOver4Reject, true, 'Should have verified WS rejection of >4 overs');
+      const m1Fixture = capA.state!.tournament!.fixtures.find((f) => f.matchId === m1.matchId)!;
+      assert.equal(m1Fixture.status, 'COMPLETED');
+
+      // Complete all remaining tournament matches (league + playoffs + final) through real WS auto-play votes & verify progression!
+      let roundGuard = 0;
+      while (room.state.phase !== 'COMPLETED' && roundGuard++ < 15) {
+        const currentMatches = Object.values(room.state.activeMatches || {});
+        for (const fx of currentMatches) {
+          const uA = users.find((u) => u.teamCode === fx.teamACode)!;
+          const uB = users.find((u) => u.teamCode === fx.teamBCode)!;
+          uA.ws!.send({ type: 'AUTO_PLAY_MATCH', matchId: fx.matchId });
+          uB.ws!.send({ type: 'AUTO_PLAY_MATCH', matchId: fx.matchId });
+          await new Promise((r) => setTimeout(r, 30));
+        }
+      }
+
+      assert.equal(room.state.phase, 'COMPLETED');
+      assert.equal(room.state.tournament?.phase, 'COMPLETED');
+      assert.ok(room.state.tournament?.championTeamCode);
+      assert.ok(room.state.tournament?.runnerUpTeamCode);
+      assert.equal(room.state.tournament?.fixtures.every((f) => f.status === 'COMPLETED'), true);
+
+      // Verify standings points balance (6 league matches -> total points across 4 teams = 12)
+      const totalPts = room.state.tournament!.standings.reduce((s, r) => s + r.points, 0);
+      assert.equal(totalPts, 12);
+    } finally {
+      for (const u of users) {
+        try {
+          u.ws?.close();
+        } catch {}
+      }
+      for (const c of wss.clients) {
+        c.terminate();
+      }
+      wss.close();
+      httpServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
   });
 });
