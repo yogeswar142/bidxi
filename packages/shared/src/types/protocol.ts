@@ -99,6 +99,7 @@ export interface RoomState {
     highestBidderName: string | null;
     timerRemaining: number;
     lotEndsAt?: number | null; // Authoritative epoch timestamp (ms) when current lot expires
+    revealAt?: number | null; // Authoritative epoch timestamp (ms) when current lot reveals and bidding opens
     status: 'BIDDING' | 'SOLD' | 'UNSOLD';
     skipVotes?: string[]; // userIds who voted to skip/pass this lot
   };

@@ -135,6 +135,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
           highestBidderName: null,
           timerRemaining: msg.timerRemaining,
           lotEndsAt: msg.lotEndsAt,
+          revealAt: msg.revealAt ?? null,
           status: 'BIDDING',
           skipVotes: [],
         },
@@ -209,6 +210,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
                 ...prev.currentLot,
                 status: 'SOLD',
                 lotEndsAt: null,
+                revealAt: null,
                 highestBidderId: msg.winnerId,
                 highestBidderTeam: msg.winnerTeam,
                 highestBidderName: msg.winnerName,
@@ -248,6 +250,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
                 ...prev.currentLot,
                 status: 'UNSOLD',
                 lotEndsAt: null,
+                revealAt: null,
               },
             }
           : {}),

@@ -144,7 +144,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
         minSquadSize: 2,
         maxSquadSize: 5,
         maxOverseas: 2,
-      }, { celebrationDelayMs: 0, lotAfkGraceMs: 0 });
+      }, { celebrationDelayMs: 0, lotAfkGraceMs: 0, revealDelayMs: 0 });
 
       const teams = ['CSK', 'MI', 'RCB', 'KKR'];
       const users = ['u1', 'u2', 'u3', 'u4'];
@@ -352,7 +352,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
           const outageCode = `XI-O${Date.now().toString(36).slice(-4).toUpperCase()}`;
           createdRoomCodes.push(outageCode);
-          const rOut = mgr.createRoom('host-out', outageCode, { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 2, maxSquadSize: 2, maxOverseas: 1 }, { celebrationDelayMs: 0 });
+          const rOut = mgr.createRoom('host-out', outageCode, { startingPurseCr: 100, bidTimerSeconds: 15, minSquadSize: 2, maxSquadSize: 2, maxOverseas: 1 }, { celebrationDelayMs: 0, revealDelayMs: 0 });
           rOut.addConnection('host-out', { userId: 'host-out', send() {} });
           rOut.handleMessage({ userId: 'host-out', username: 'HostOut', accountType: 'guest', isVerified: true }, { type: 'JOIN_ROOM', roomCode: outageCode, user: { id: 'host-out', username: 'HostOut' } });
           rOut.handleMessage({ userId: 'host-out', username: 'HostOut', accountType: 'guest', isVerified: true }, { type: 'CLAIM_TEAM', teamCode: 'CSK' });
@@ -441,6 +441,9 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             const startLotMsg = await hWs1.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 1) as any;
             const lot1Player = fromWirePlayerRef(startLotMsg)!;
             const lot1Base = lot1Player.auction.basePriceLakhs;
+            if (typeof startLotMsg.revealAt === 'number' && startLotMsg.revealAt > Date.now()) {
+              await new Promise((r) => setTimeout(r, startLotMsg.revealAt - Date.now() + 25));
+            }
 
             // Sell Lot 1 to CSK -> moves to Lot 2 after 3s celebration
             hWs1.send({ type: 'PLACE_BID', amountLakhs: lot1Base, lotNumber: 1 });
@@ -452,6 +455,9 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             const lot2Msg = await hWs1.nextMessage((m) => m.type === 'LOT_STARTED' && m.lotNumber === 2, 7000) as any;
             const lot2Player = fromWirePlayerRef(lot2Msg)!;
             const lot2Base = lot2Player.auction.basePriceLakhs;
+            if (typeof lot2Msg.revealAt === 'number' && lot2Msg.revealAt > Date.now()) {
+              await new Promise((r) => setTimeout(r, lot2Msg.revealAt - Date.now() + 25));
+            }
             hWs1.send({ type: 'PLACE_BID', amountLakhs: lot2Base, lotNumber: 2 });
             await gWs1.nextMessage((m) => m.type === 'BID_UPDATE' && m.lotNumber === 2 && m.highestBidderTeam === 'CSK');
 

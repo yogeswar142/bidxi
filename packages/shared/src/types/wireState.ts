@@ -33,6 +33,7 @@ export interface WireCurrentLot extends WirePlayerRef {
   highestBidderName: string | null;
   timerRemaining: number;
   lotEndsAt?: number | null;
+  revealAt?: number | null;
   status: 'BIDDING' | 'SOLD' | 'UNSOLD';
   skipVotes?: string[];
 }

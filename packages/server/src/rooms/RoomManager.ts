@@ -43,6 +43,7 @@ export interface RoomLifecycleOptions {
   celebrationDelayMs?: number;
   setVotingDurationSec?: number;
   setVotingResolveDelayMs?: number;
+  revealDelayMs?: number;
   idleExpiryMs?: number;
 }
 
@@ -54,6 +55,7 @@ const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
   celebrationDelayMs: 3_000,
   setVotingDurationSec: 10,
   setVotingResolveDelayMs: 2_500,
+  revealDelayMs: 500,
   idleExpiryMs: 20 * 60 * 1000,
 };
 
@@ -128,6 +130,7 @@ export class MemoryRoom {
   private explicitlyLeftUsers: Set<string> = new Set();
   private actedInCurrentLot: Set<string> = new Set();
   private lotStartedAt: number = Date.now();
+  private pausedRevealRemainingMs: number | null = null;
   private auctionLots: Player[] = [];
   private options: Required<RoomLifecycleOptions>;
   private isDisposed = false;
@@ -807,14 +810,23 @@ export class MemoryRoom {
           this.timerInterval = null;
         }
         const now = Date.now();
-        const remainingMs = this.state.currentLot.lotEndsAt
-          ? Math.max(0, this.state.currentLot.lotEndsAt - now)
-          : this.state.currentLot.timerRemaining * 1000;
+        const unrevealedMs =
+          this.state.currentLot.revealAt && this.state.currentLot.revealAt > now
+            ? this.state.currentLot.revealAt - now
+            : 0;
+        this.pausedRevealRemainingMs = unrevealedMs > 0 ? unrevealedMs : null;
+        const remainingMs =
+          unrevealedMs > 0
+            ? this.state.config.bidTimerSeconds * 1000
+            : this.state.currentLot.lotEndsAt
+            ? Math.max(0, this.state.currentLot.lotEndsAt - now)
+            : this.state.currentLot.timerRemaining * 1000;
 
         this.state.isPaused = true;
         this.state.restoredPauseNotice = false;
         this.state.pausedRemainingMs = remainingMs;
         this.state.currentLot.lotEndsAt = null;
+        this.state.currentLot.revealAt = null;
         this.state.currentLot.timerRemaining = Math.max(0, Math.ceil(remainingMs / 1000));
         this.persistImmediate('pause_resume');
         this.broadcastStateSnapshot();
@@ -828,13 +840,18 @@ export class MemoryRoom {
           return;
         }
 
+        const now = Date.now();
+        const revealRem = this.pausedRevealRemainingMs ?? 0;
+        this.pausedRevealRemainingMs = null;
+        const revealAt = revealRem > 0 ? now + revealRem : null;
         const remainingMs = Math.max(1000, this.state.pausedRemainingMs ?? this.state.config.bidTimerSeconds * 1000);
         this.state.isPaused = false;
         this.state.restoredPauseNotice = false;
         this.state.pausedRemainingMs = null;
-        this.state.currentLot.lotEndsAt = Date.now() + remainingMs;
+        this.state.currentLot.revealAt = revealAt;
+        this.state.currentLot.lotEndsAt = (revealAt ?? now) + remainingMs;
         this.state.currentLot.timerRemaining = Math.max(1, Math.ceil(remainingMs / 1000));
-        this.lotStartedAt = Date.now();
+        this.lotStartedAt = revealAt ?? now;
         this.persistImmediate('pause_resume');
         this.broadcastStateSnapshot();
         this.startCountdown();
@@ -979,6 +996,7 @@ export class MemoryRoom {
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
     this.finishedAt = null;
     this.state.lastTimerConfigUpdatedAt = null;
     this.state.currentLotIndex = 0;
@@ -1011,9 +1029,11 @@ export class MemoryRoom {
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
     this.finishedAt = new Date();
     if (this.state.currentLot) {
       this.state.currentLot.lotEndsAt = null;
+      this.state.currentLot.revealAt = null;
     }
 
     const teamRatings = evaluateRoomTeamRatings(this.state);
@@ -1095,7 +1115,11 @@ export class MemoryRoom {
       )
     );
 
-    const lotEndsAt = Date.now() + this.state.config.bidTimerSeconds * 1000;
+    const now = Date.now();
+    const revealDelayMs = Math.max(0, this.options.revealDelayMs);
+    const revealAt = revealDelayMs > 0 ? now + revealDelayMs : null;
+    const lotBaseTime = revealAt ?? now;
+    const lotEndsAt = lotBaseTime + this.state.config.bidTimerSeconds * 1000;
 
     this.state.currentLotIndex = index;
     this.state.upcomingSets = upcomingSets;
@@ -1103,8 +1127,9 @@ export class MemoryRoom {
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
     this.actedInCurrentLot.clear();
-    this.lotStartedAt = Date.now();
+    this.lotStartedAt = lotBaseTime;
     this.state.currentLot = {
       player,
       lotNumber: index + 1,
@@ -1117,6 +1142,7 @@ export class MemoryRoom {
       highestBidderName: null,
       timerRemaining: this.state.config.bidTimerSeconds,
       lotEndsAt,
+      revealAt,
       status: 'BIDDING',
       skipVotes: [],
     };
@@ -1132,6 +1158,7 @@ export class MemoryRoom {
       basePriceLakhs: player.auction.basePriceLakhs,
       timerRemaining: this.state.config.bidTimerSeconds,
       lotEndsAt,
+      revealAt,
       upcomingSets,
       remainingSetCounts: this.state.remainingSetCounts,
       queuedNextSet: this.state.queuedNextSet ?? null,
@@ -1156,8 +1183,13 @@ export class MemoryRoom {
         return;
       }
 
-      const lotEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
-      const remainingMs = lotEndsAt - Date.now();
+      const now = Date.now();
+      if (this.state.currentLot.revealAt && now < this.state.currentLot.revealAt) {
+        return;
+      }
+
+      const lotEndsAt = this.state.currentLot.lotEndsAt ?? now;
+      const remainingMs = lotEndsAt - now;
       const nextRemainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
 
       if (remainingMs <= 0 || nextRemainingSec <= 0) {
@@ -1319,6 +1351,10 @@ export class MemoryRoom {
       this.sendToUser(userId, { type: 'BID_REJECTED', code: 'NO_TEAM_CLAIMED', reason: 'You must claim a team in the lobby to bid.' });
       return;
     }
+    if (lot.revealAt && Date.now() < lot.revealAt) {
+      this.sendToUser(userId, { type: 'BID_REJECTED', code: 'LOT_NOT_REVEALED', reason: 'Lot reveal countdown in progress.' });
+      return;
+    }
 
     const team = participant.teamCode;
     const roster = this.state.teamRosters[team];
@@ -1433,6 +1469,8 @@ export class MemoryRoom {
     const lot = this.state.currentLot;
     if (lot.status !== 'BIDDING') return;
     lot.lotEndsAt = null;
+    lot.revealAt = null;
+    this.pausedRevealRemainingMs = null;
     const player = lot.player;
 
     if (lot.highestBidderId && lot.highestBidderTeam) {
