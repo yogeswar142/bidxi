@@ -15,6 +15,8 @@ import {
   validateBidAmount,
   calculateMaxAllowedBidLakhs,
   evaluateRoomTeamRatings,
+  compactRoomStateForWire,
+  compactTeamRostersForWire,
 } from '@ipl-mock-auction/shared';
 import { sendAuctionSummaryDMs } from '../discord/dmService.js';
 import { VerifiedSender, sanitizeAvatarUrl, sanitizeUsername } from '../auth/connectionIdentity.js';
@@ -615,7 +617,7 @@ export class MemoryRoom {
         this.scheduleActivityPersist('join_or_reconnect');
         this.sendToUser(userId, {
           type: 'ROOM_STATE_SNAPSHOT',
-          state: this.state,
+          state: compactRoomStateForWire(this.state),
         });
         this.broadcastParticipantUpdate();
         break;
@@ -1005,7 +1007,7 @@ export class MemoryRoom {
 
     const summary = {
       totalPlayersSold: this.state.soldLog.filter((s) => s.status === 'SOLD').length,
-      teamRosters: this.state.teamRosters,
+      teamRosters: compactTeamRostersForWire(this.state.teamRosters),
       participants: this.state.participants,
       teamRatings,
     };
@@ -1707,7 +1709,7 @@ export class MemoryRoom {
   public broadcastStateSnapshot() {
     this.broadcast({
       type: 'ROOM_STATE_SNAPSHOT',
-      state: this.state,
+      state: compactRoomStateForWire(this.state),
     });
   }
 

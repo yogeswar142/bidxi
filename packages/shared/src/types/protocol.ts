@@ -1,5 +1,6 @@
 import { Player } from './player';
 import { AuthUserProfile } from './auth';
+import type { WireRoomState } from './wireState';
 
 export type RoomPhase = 'LOBBY' | 'AUCTION' | 'COMPLETED';
 export type ParticipantRole = 'HOST' | 'OWNER' | 'PARTICIPANT' | 'SPECTATOR';
@@ -149,7 +150,7 @@ export type ClientMessage =
 export type ServerMessage =
   | { type: 'AUTH_OK'; user: AuthUserProfile; serverTime?: number }
   | { type: 'HEARTBEAT_ACK'; clientSentAt?: number; serverTime: number }
-  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState; serverTime?: number }
+  | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState | WireRoomState; serverTime?: number }
   | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string>; serverTime?: number }
   | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; serverTime?: number }
   | { type: 'TEAM_UNCLAIMED'; teamCode: string; serverTime?: number }

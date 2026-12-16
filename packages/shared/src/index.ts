@@ -1,6 +1,7 @@
 export * from './types/player';
 export * from './types/auth';
 export * from './types/protocol';
+export * from './types/wireState';
 export {
   type AuctionSetDefinition,
   type AuctionLotSequenceOptions,

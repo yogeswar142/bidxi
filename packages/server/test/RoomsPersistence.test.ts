@@ -7,7 +7,7 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { BSON } from 'mongodb';
 import { WebSocket } from 'ws';
-import { CANONICAL_PLAYERS, ServerMessage } from '@ipl-mock-auction/shared';
+import { CANONICAL_PLAYERS, ServerMessage, hydrateWireRoomState } from '@ipl-mock-auction/shared';
 import { RoomManager } from '../src/rooms/RoomManager.js';
 import {
   ROOM_INDEX_DEFINITIONS,
@@ -439,7 +439,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
             hWs1.send({ type: 'START_AUCTION' });
             const startSnap = await hWs1.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
-            const lot1 = (startSnap as any).state.currentLot;
+            const lot1 = hydrateWireRoomState((startSnap as any).state).currentLot;
             const lot1Base = lot1.player.auction.basePriceLakhs;
 
             // Sell Lot 1 to CSK -> moves to Lot 2 after 3s celebration
@@ -450,7 +450,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
             // Wait for Lot 2 start, then host places opening bid on Lot 2 and waits >5s for 5s debounced snapshot
             const lot2Snap = await hWs1.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.currentLot?.lotNumber === 2, 7000);
-            const lot2 = (lot2Snap as any).state.currentLot;
+            const lot2 = hydrateWireRoomState((lot2Snap as any).state).currentLot;
             const lot2Base = lot2.player.auction.basePriceLakhs;
             hWs1.send({ type: 'PLACE_BID', amountLakhs: lot2Base, lotNumber: lot2.lotNumber });
             await gWs1.nextMessage((m) => m.type === 'BID_UPDATE' && m.lotNumber === 2 && m.highestBidderTeam === 'CSK');

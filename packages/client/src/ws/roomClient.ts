@@ -1,4 +1,12 @@
-import { ClientMessage, ServerMessage, RoomState, AuctionConfig, ClockSyncTracker } from '@ipl-mock-auction/shared';
+import {
+  ClientMessage,
+  ServerMessage,
+  RoomState,
+  AuctionConfig,
+  ClockSyncTracker,
+  hydrateWireRoomState,
+  hydrateWireTeamRosters,
+} from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
 import { getActiveSessionToken } from '../auth/authClient';
 import { recordClientMessageReceive } from '../utils/syncDebug';
@@ -259,10 +267,12 @@ export class RoomClient {
         }
         break;
 
-      case 'ROOM_STATE_SNAPSHOT':
-        this.currentLotNumber = msg.state.currentLot?.lotNumber ?? null;
-        this.callbacks.onStateUpdate(msg.state);
+      case 'ROOM_STATE_SNAPSHOT': {
+        const hydrated = hydrateWireRoomState(msg.state) as RoomState;
+        this.currentLotNumber = hydrated.currentLot?.lotNumber ?? null;
+        this.callbacks.onStateUpdate(hydrated);
         break;
+      }
 
       case 'PARTICIPANT_UPDATE':
         this.callbacks.onStateUpdate({
@@ -334,7 +344,11 @@ export class RoomClient {
         break;
 
       case 'AUCTION_COMPLETED':
-        this.callbacks.onAuctionCompleted?.(msg.summary);
+        this.callbacks.onAuctionCompleted?.(
+          msg.summary?.teamRosters
+            ? { ...msg.summary, teamRosters: hydrateWireTeamRosters(msg.summary.teamRosters) }
+            : msg.summary
+        );
         break;
 
       case 'ROOM_DISCARDED':

@@ -12,7 +12,7 @@ import { HostSettingsModal } from './components/HostSettingsModal';
 import { IconAlert, IconArrowRight, IconClose } from './components/icons/BidIcons';
 
 import { RoomClient } from './ws/roomClient';
-import { AuthSessionResponse, RoomState } from '@ipl-mock-auction/shared';
+import { AuthSessionResponse, RoomState, hydrateWireRoomState } from '@ipl-mock-auction/shared';
 import {
   authenticatedFetch,
   logoutWebsiteSession,
@@ -362,7 +362,7 @@ export const App: React.FC = () => {
       }
       setCurrentRoomCode(data.roomCode);
       if (data?.state) {
-        setRoomState(data.state);
+        setRoomState(hydrateWireRoomState(data.state));
       }
       setRoomConfig(config);
       connectToRoom(data.roomCode, undefined, config);
@@ -388,7 +388,7 @@ export const App: React.FC = () => {
       }
       setCurrentRoomCode(normalizedCode);
       if (data?.state) {
-        setRoomState(data.state);
+        setRoomState(hydrateWireRoomState(data.state));
       }
       connectToRoom(normalizedCode);
       setActiveScreen(data?.state?.phase === 'AUCTION' || data?.state?.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');

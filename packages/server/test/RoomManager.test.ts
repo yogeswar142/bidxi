@@ -7,6 +7,7 @@ import {
   ServerMessage,
   MIN_PLAYER_BASE_PRICE_LAKHS,
   ROOM_CONFIG_LIMITS,
+  hydrateWireRoomState,
 } from '@ipl-mock-auction/shared';
 import { RoomManager, RoomConnection, MemoryRoom } from '../src/rooms/RoomManager.js';
 import { VerifiedSender } from '../src/auth/connectionIdentity.js';
@@ -690,7 +691,9 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       hostWs.send({ type: 'START_AUCTION' });
       const snapStart = await hostWs.nextMessage((m) => m.type === 'ROOM_STATE_SNAPSHOT' && m.state.phase === 'AUCTION');
       assert.equal(snapStart.type, 'ROOM_STATE_SNAPSHOT');
-      const lot1 = snapStart.state.currentLot!;
+      assert.ok((snapStart.state.currentLot as any).playerId);
+      assert.equal((snapStart.state.currentLot as any).player, undefined);
+      const lot1 = hydrateWireRoomState(snapStart.state).currentLot!;
       const base = lot1.player.auction.basePriceLakhs;
 
       // Host places valid opening bid at base; even if guest disconnects briefly (refresh mid-lot), host cannot hammer unilaterally via FORCE_SKIP_LOT
