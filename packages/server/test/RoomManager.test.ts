@@ -550,6 +550,30 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
 
     const badCfg = validatePartialConfig({ maxSquadSize: 99, bidTimerSeconds: 1, maxOverseas: 50 });
     assert.equal(badCfg.ok, false);
+
+    assert.equal(parseAndValidateClientMessage(JSON.stringify({ type: 'START_TOURNAMENT' })).ok, true);
+    assert.equal(parseAndValidateClientMessage(JSON.stringify({ type: 'AUTO_PLAY_MATCH' })).ok, false);
+    assert.equal(parseAndValidateClientMessage(JSON.stringify({ type: 'AUTO_PLAY_MATCH', matchId: 't1-M1' })).ok, true);
+    assert.equal(
+      parseAndValidateClientMessage(JSON.stringify({ type: 'SUBMIT_BATTING_TACTIC', matchId: 't1-M1', turnId: -1, tactic: 'Loft' })).ok,
+      false
+    );
+    assert.equal(
+      parseAndValidateClientMessage(JSON.stringify({ type: 'SUBMIT_BATTING_TACTIC', matchId: 't1-M1', turnId: 1, tactic: 'InvalidTactic' })).ok,
+      false
+    );
+    assert.equal(
+      parseAndValidateClientMessage(JSON.stringify({ type: 'SUBMIT_BATTING_TACTIC', matchId: 't1-M1', turnId: 1, tactic: 'Loft' })).ok,
+      true
+    );
+    assert.equal(
+      parseAndValidateClientMessage(JSON.stringify({ type: 'SUBMIT_BOWLING_PLAN', matchId: 't1-M1', turnId: 1, bowlerId: 'b1', placement: 'Balanced' })).ok,
+      true
+    );
+    assert.equal(
+      parseAndValidateClientMessage(JSON.stringify({ type: 'SUBMIT_NEXT_BATTER', matchId: 't1-M1', turnId: 2, playerId: 'p4' })).ok,
+      true
+    );
   });
 
   test('FORCE_SKIP_LOT unblocks host when opponent disconnects past grace or is AFK in lot, while protecting active players', async () => {

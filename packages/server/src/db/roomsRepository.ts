@@ -1,15 +1,25 @@
 import { Collection, Db } from 'mongodb';
 import {
   AuctionConfig,
+  BallEvent,
+  BattingTactic,
+  BowlingPlacement,
   CANONICAL_PLAYERS,
+  MatchPublicState,
+  MatchSimState,
+  MatchTurnState,
   Participant,
   ParticipantRole,
   Player,
   RoomPhase,
   RoomState,
+  RoomTournamentEligibilityResult,
   SetVotingState,
   TeamRatingResult,
   TeamRoster,
+  TeamXIWarning,
+  TournamentFixtureRound,
+  TournamentState,
 } from '@ipl-mock-auction/shared';
 
 const PLAYER_BY_ID = new Map<string, Player>(CANONICAL_PLAYERS.map((p) => [p.id, p]));
@@ -57,6 +67,27 @@ export interface CompactTeamRoster {
   }>;
 }
 
+export interface CompactActiveMatchPersistence {
+  matchId: string;
+  roundNumber: number;
+  round: TournamentFixtureRound;
+  label: string;
+  teamACode: string;
+  teamBCode: string;
+  turnId: number;
+  turnState: MatchTurnState;
+  isPlayoff: boolean;
+  xiPrepEndsAt: number | null;
+  turnEndsAt: number | null;
+  pausedRemainingMs: number | null;
+  submittedXIs: Record<string, string[]>;
+  battingLock: { turnId: number; tactic: BattingTactic; nextBatterId?: string } | null;
+  bowlingLock: { turnId: number; bowlerId: string; placement: BowlingPlacement } | null;
+  autoPlayVotes: string[];
+  simState: MatchSimState | null;
+  recentBalls: BallEvent[];
+}
+
 export interface CompactAuctionSnapshot {
   currentLotIndex: number;
   isPaused: boolean;
@@ -85,6 +116,10 @@ export interface CompactAuctionSnapshot {
   teamRosters: Record<string, CompactTeamRoster>;
   soldLog: CompactSoldLogEntry[];
   teamRatings?: TeamRatingResult[] | null;
+  teamWarnings?: Record<string, TeamXIWarning> | null;
+  tournamentEligibility?: RoomTournamentEligibilityResult | null;
+  tournament?: TournamentState | null;
+  activeMatchSims?: Record<string, CompactActiveMatchPersistence> | null;
 }
 
 export interface RoomDocument {
@@ -132,9 +167,10 @@ export function serializeRoomStateToDocument(params: {
   createdAt: Date;
   finishedAt: Date | null;
   remainingLotIds?: string[] | null;
+  activeMatchSims?: Record<string, CompactActiveMatchPersistence> | null;
   now?: Date;
 }): RoomDocument {
-  const { state, version, instanceId, createdAt, finishedAt, remainingLotIds } = params;
+  const { state, version, instanceId, createdAt, finishedAt, remainingLotIds, activeMatchSims } = params;
   const now = params.now ?? new Date();
 
   const participants: CompactParticipantRecord[] = Object.values(state.participants).map((p) => ({
@@ -215,6 +251,10 @@ export function serializeRoomStateToDocument(params: {
       teamRosters,
       soldLog,
       ...(state.phase === 'COMPLETED' && state.teamRatings ? { teamRatings: state.teamRatings } : {}),
+      ...(state.teamWarnings ? { teamWarnings: state.teamWarnings } : {}),
+      ...(state.tournamentEligibility ? { tournamentEligibility: state.tournamentEligibility } : {}),
+      ...(state.tournament ? { tournament: state.tournament } : {}),
+      ...(state.phase === 'TOURNAMENT' && activeMatchSims ? { activeMatchSims } : {}),
     },
     createdAt,
     updatedAt: now,
@@ -315,6 +355,62 @@ export function deserializeDocumentToRoomState(doc: RoomDocument): RoomState {
         )
       : null;
 
+  let activeMatches: Record<string, MatchPublicState> | undefined;
+  if (doc.status === 'TOURNAMENT' && doc.snapshot.activeMatchSims) {
+    activeMatches = {};
+    for (const [matchId, persisted] of Object.entries(doc.snapshot.activeMatchSims)) {
+      const sim = persisted.simState;
+      const deadline = persisted.turnState === 'XI_PREP' ? persisted.xiPrepEndsAt : persisted.turnEndsAt;
+      const restoredRemMs =
+        persisted.turnState === 'COMPLETED'
+          ? null
+          : Math.max(
+              5000,
+              persisted.pausedRemainingMs ?? (deadline ? Math.max(0, deadline - doc.updatedAt.getTime()) : 15_000)
+            );
+      const toPublicInnings = (inn: MatchSimState['innings1'] | null) => {
+        if (!inn) return null;
+        const { currentOverTactic: _t, currentOverPlacement: _p, ...rest } = inn;
+        return rest;
+      };
+      activeMatches[matchId] = {
+        matchId: persisted.matchId,
+        roundNumber: persisted.roundNumber,
+        round: persisted.round,
+        label: persisted.label,
+        teamACode: persisted.teamACode,
+        teamBCode: persisted.teamBCode,
+        turnId: persisted.turnId,
+        turnState: persisted.turnState,
+        phase: sim ? sim.phase : 'XI_PREP',
+        isPlayoff: persisted.isPlayoff,
+        pitch: sim ? sim.pitch : null,
+        dewSecondInnings: sim ? sim.dewSecondInnings : false,
+        battingFirstCode: sim ? sim.battingFirstCode : null,
+        bowlingFirstCode: sim ? sim.bowlingFirstCode : null,
+        xiPrepEndsAt: null,
+        turnEndsAt: null,
+        pausedRemainingMs: restoredRemMs,
+        xiSubmitted: {
+          teamA: Boolean(persisted.submittedXIs[persisted.teamACode]),
+          teamB: Boolean(persisted.submittedXIs[persisted.teamBCode]),
+        },
+        submittedXIs: persisted.turnState === 'XI_PREP' ? {} : persisted.submittedXIs,
+        battingLocked: Boolean(persisted.battingLock && persisted.battingLock.turnId === persisted.turnId),
+        bowlingLocked: Boolean(persisted.bowlingLock && persisted.bowlingLock.turnId === persisted.turnId),
+        autoPlayVotes: persisted.autoPlayVotes || [],
+        innings1: sim ? toPublicInnings(sim.innings1) : null,
+        innings2: sim?.innings2 ? toPublicInnings(sim.innings2) : null,
+        superOverCount: sim ? sim.superOverCount : 0,
+        superOver1: sim?.superOver1 ? toPublicInnings(sim.superOver1) : null,
+        superOver2: sim?.superOver2 ? toPublicInnings(sim.superOver2) : null,
+        overSummaries: sim ? sim.overSummaries : [],
+        recentBalls: persisted.recentBalls || [],
+        result: null,
+      };
+    }
+  }
+
   return {
     roomId: doc._id,
     roomCode: doc.code,
@@ -326,8 +422,8 @@ export function deserializeDocumentToRoomState(doc: RoomDocument): RoomState {
     teamRosters,
     currentLotIndex: doc.snapshot.currentLotIndex,
     currentLot,
-    isPaused: doc.status === 'AUCTION' ? true : Boolean(doc.snapshot.isPaused),
-    restoredPauseNotice: doc.status === 'AUCTION' ? true : false,
+    isPaused: doc.status === 'AUCTION' || doc.status === 'TOURNAMENT' ? true : Boolean(doc.snapshot.isPaused),
+    restoredPauseNotice: doc.status === 'AUCTION' || doc.status === 'TOURNAMENT',
     pausedRemainingMs: pausedMs,
     lastTimerConfigUpdatedAt: doc.snapshot.lastTimerConfigUpdatedAt ?? null,
     setVotingState: doc.snapshot.setVotingState ?? null,
@@ -335,6 +431,12 @@ export function deserializeDocumentToRoomState(doc: RoomDocument): RoomState {
     upcomingSets: doc.snapshot.upcomingSets ?? undefined,
     remainingSetCounts: doc.snapshot.remainingSetCounts ?? undefined,
     teamRatings: doc.snapshot.teamRatings ?? undefined,
+    ...(doc.snapshot.teamWarnings ? { teamWarnings: doc.snapshot.teamWarnings } : {}),
+    ...(doc.snapshot.tournamentEligibility !== undefined
+      ? { tournamentEligibility: doc.snapshot.tournamentEligibility }
+      : {}),
+    ...(doc.snapshot.tournament !== undefined ? { tournament: doc.snapshot.tournament } : {}),
+    ...(activeMatches ? { activeMatches } : {}),
     soldLog,
   };
 }
@@ -411,10 +513,20 @@ export class MongoRoomsRepository implements IRoomsRepository {
     const staleCutoff = new Date(Date.now() - Math.max(0, params.staleThresholdMs));
     return this.col
       .find({
-        status: { $in: ['LOBBY', 'AUCTION'] },
-        $or: [
-          { instanceId: params.currentInstanceId },
-          { updatedAt: { $lte: staleCutoff } },
+        $and: [
+          {
+            $or: [
+              { status: { $in: ['LOBBY', 'AUCTION', 'TOURNAMENT'] } },
+              {
+                status: 'COMPLETED',
+                'snapshot.tournamentEligibility.eligible': true,
+                $or: [{ 'snapshot.tournament': null }, { 'snapshot.tournament': { $exists: false } }],
+              },
+            ],
+          },
+          {
+            $or: [{ instanceId: params.currentInstanceId }, { updatedAt: { $lte: staleCutoff } }],
+          },
         ],
       })
       .toArray();
@@ -423,8 +535,8 @@ export class MongoRoomsRepository implements IRoomsRepository {
   public async claimOwnership(code: string, newInstanceId: string, version: number): Promise<void> {
     const now = new Date();
     const nextExpiresAt = new Date(now.getTime() + getInactiveRoomRetentionMs());
-    await this.col.updateOne(
-      { code, version: { $lte: version }, status: { $in: ['LOBBY', 'AUCTION'] } },
+    const res = await this.col.updateOne(
+      { code, version: { $lte: version }, status: { $in: ['LOBBY', 'AUCTION', 'TOURNAMENT'] } },
       {
         $set: {
           instanceId: newInstanceId,
@@ -434,6 +546,24 @@ export class MongoRoomsRepository implements IRoomsRepository {
         },
       }
     );
+    if (res.matchedCount === 0) {
+      // Preserve finishedAt + 7d expiresAt on finished auctions awaiting optional tournament start
+      await this.col.updateOne(
+        {
+          code,
+          version: { $lte: version },
+          status: 'COMPLETED',
+          'snapshot.tournamentEligibility.eligible': true,
+        },
+        {
+          $set: {
+            instanceId: newInstanceId,
+            version,
+            updatedAt: now,
+          },
+        }
+      );
+    }
   }
 
   public async findActiveRoomForUser(userId: string): Promise<RoomDocument | null> {
@@ -441,13 +571,19 @@ export class MongoRoomsRepository implements IRoomsRepository {
     const matches = await this.col
       .find({
         'participants.userId': userId,
-        status: { $in: ['LOBBY', 'AUCTION'] },
+        status: { $in: ['LOBBY', 'AUCTION', 'TOURNAMENT', 'COMPLETED'] },
       })
       .sort({ updatedAt: -1 })
-      .limit(5)
+      .limit(10)
       .toArray();
 
     for (const doc of matches) {
+      if (
+        doc.status === 'COMPLETED' &&
+        (!doc.snapshot?.tournamentEligibility?.eligible || Boolean(doc.snapshot?.tournament))
+      ) {
+        continue;
+      }
       const p = doc.participants.find((item) => item.userId === userId);
       if (p && p.role !== 'SPECTATOR') {
         return doc;
@@ -507,7 +643,12 @@ export class MemoryRoomsRepository implements IRoomsRepository {
     const cutoff = Date.now() - Math.max(0, params.staleThresholdMs);
     const out: RoomDocument[] = [];
     for (const doc of this.docs.values()) {
-      if (doc.status !== 'LOBBY' && doc.status !== 'AUCTION') continue;
+      const isActiveStatus = doc.status === 'LOBBY' || doc.status === 'AUCTION' || doc.status === 'TOURNAMENT';
+      const isPendingTournament =
+        doc.status === 'COMPLETED' &&
+        Boolean(doc.snapshot?.tournamentEligibility?.eligible) &&
+        !doc.snapshot?.tournament;
+      if (!isActiveStatus && !isPendingTournament) continue;
       if (doc.instanceId === params.currentInstanceId || doc.updatedAt.getTime() <= cutoff) {
         out.push(structuredClone(doc));
       }
@@ -517,18 +658,33 @@ export class MemoryRoomsRepository implements IRoomsRepository {
 
   public async claimOwnership(code: string, newInstanceId: string, version: number): Promise<void> {
     const doc = this.docs.get(code);
-    if (doc && doc.version <= version && doc.status !== 'COMPLETED') {
+    if (!doc || doc.version > version) return;
+    const isPendingTournament =
+      doc.status === 'COMPLETED' && Boolean(doc.snapshot?.tournamentEligibility?.eligible);
+    if (doc.status !== 'COMPLETED' || isPendingTournament) {
       const now = new Date();
       doc.instanceId = newInstanceId;
       doc.version = version;
       doc.updatedAt = now;
-      doc.expiresAt = new Date(now.getTime() + getInactiveRoomRetentionMs());
+      if (doc.status !== 'COMPLETED') {
+        doc.expiresAt = new Date(now.getTime() + getInactiveRoomRetentionMs());
+      }
     }
   }
 
   public async findActiveRoomForUser(userId: string): Promise<RoomDocument | null> {
     const matches = Array.from(this.docs.values())
-      .filter((d) => (d.status === 'LOBBY' || d.status === 'AUCTION') && d.participants.some((p) => p.userId === userId && p.role !== 'SPECTATOR'))
+      .filter((d) => {
+        const activeStatus = d.status === 'LOBBY' || d.status === 'AUCTION' || d.status === 'TOURNAMENT';
+        const pendingTournament =
+          d.status === 'COMPLETED' &&
+          Boolean(d.snapshot?.tournamentEligibility?.eligible) &&
+          !d.snapshot?.tournament;
+        return (
+          (activeStatus || pendingTournament) &&
+          d.participants.some((p) => p.userId === userId && p.role !== 'SPECTATOR')
+        );
+      })
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
     return matches[0] ? structuredClone(matches[0]) : null;
   }

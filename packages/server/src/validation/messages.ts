@@ -1,6 +1,8 @@
 import http from 'http';
 import {
   AuctionConfig,
+  BATTING_TACTICS,
+  BOWLING_PLACEMENTS,
   ClientMessage,
   IPL_TEAM_CODES,
   AUCTION_SET_MAP,
@@ -16,6 +18,8 @@ export type ValidationResult<T> =
   | { ok: false; code: string; error: string };
 
 const VALID_TEAM_SET = new Set<string>(IPL_TEAM_CODES);
+const VALID_BATTING_TACTICS = new Set<string>(BATTING_TACTICS);
+const VALID_BOWLING_PLACEMENTS = new Set<string>(BOWLING_PLACEMENTS);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -170,6 +174,9 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
     case 'ADVANCE_LOT':
     case 'RESET_AUCTION':
     case 'END_AUCTION':
+    case 'START_TOURNAMENT':
+    case 'PAUSE_TOURNAMENT':
+    case 'RESUME_TOURNAMENT':
       return { ok: true, data: { type: parsed.type } as ClientMessage };
 
     case 'AUTH': {
@@ -243,6 +250,118 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
       const cfg = validatePartialConfig(parsed.config);
       if (!cfg.ok) return cfg;
       return { ok: true, data: { type: 'UPDATE_CONFIG', config: cfg.data } };
+    }
+
+    case 'SUBMIT_MATCH_XI': {
+      if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
+        return { ok: false, code: 'INVALID_MATCH_ID', error: 'Invalid matchId' };
+      }
+      if (typeof parsed.turnId !== 'number' || !Number.isSafeInteger(parsed.turnId) || parsed.turnId < 0) {
+        return { ok: false, code: 'INVALID_TURN_ID', error: 'turnId must be a non-negative integer' };
+      }
+      if (
+        !Array.isArray(parsed.playerIds) ||
+        parsed.playerIds.length > 25 ||
+        parsed.playerIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > 128)
+      ) {
+        return { ok: false, code: 'INVALID_XI_PAYLOAD', error: 'playerIds must be an array of player ID strings' };
+      }
+      return {
+        ok: true,
+        data: {
+          type: 'SUBMIT_MATCH_XI',
+          matchId: parsed.matchId.trim(),
+          turnId: parsed.turnId,
+          playerIds: parsed.playerIds.map((id) => id.trim()),
+        },
+      };
+    }
+
+    case 'SUBMIT_BATTING_TACTIC': {
+      if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
+        return { ok: false, code: 'INVALID_MATCH_ID', error: 'Invalid matchId' };
+      }
+      if (typeof parsed.turnId !== 'number' || !Number.isSafeInteger(parsed.turnId) || parsed.turnId < 0) {
+        return { ok: false, code: 'INVALID_TURN_ID', error: 'turnId must be a non-negative integer' };
+      }
+      if (typeof parsed.tactic !== 'string' || !VALID_BATTING_TACTICS.has(parsed.tactic)) {
+        return { ok: false, code: 'INVALID_BATTING_TACTIC', error: 'Invalid batting tactic' };
+      }
+      if (
+        parsed.nextBatterId !== undefined &&
+        (typeof parsed.nextBatterId !== 'string' || !parsed.nextBatterId.trim() || parsed.nextBatterId.length > 128)
+      ) {
+        return { ok: false, code: 'INVALID_BATTER_ID', error: 'Invalid nextBatterId' };
+      }
+      return {
+        ok: true,
+        data: {
+          type: 'SUBMIT_BATTING_TACTIC',
+          matchId: parsed.matchId.trim(),
+          turnId: parsed.turnId,
+          tactic: parsed.tactic as any,
+          ...(parsed.nextBatterId !== undefined ? { nextBatterId: (parsed.nextBatterId as string).trim() } : {}),
+        },
+      };
+    }
+
+    case 'SUBMIT_BOWLING_PLAN': {
+      if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
+        return { ok: false, code: 'INVALID_MATCH_ID', error: 'Invalid matchId' };
+      }
+      if (typeof parsed.turnId !== 'number' || !Number.isSafeInteger(parsed.turnId) || parsed.turnId < 0) {
+        return { ok: false, code: 'INVALID_TURN_ID', error: 'turnId must be a non-negative integer' };
+      }
+      if (typeof parsed.bowlerId !== 'string' || !parsed.bowlerId.trim() || parsed.bowlerId.length > 128) {
+        return { ok: false, code: 'INVALID_BOWLER_ID', error: 'Invalid bowlerId' };
+      }
+      if (typeof parsed.placement !== 'string' || !VALID_BOWLING_PLACEMENTS.has(parsed.placement)) {
+        return { ok: false, code: 'INVALID_BOWLING_PLACEMENT', error: 'Invalid bowling placement' };
+      }
+      return {
+        ok: true,
+        data: {
+          type: 'SUBMIT_BOWLING_PLAN',
+          matchId: parsed.matchId.trim(),
+          turnId: parsed.turnId,
+          bowlerId: parsed.bowlerId.trim(),
+          placement: parsed.placement as any,
+        },
+      };
+    }
+
+    case 'SUBMIT_NEXT_BATTER': {
+      if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
+        return { ok: false, code: 'INVALID_MATCH_ID', error: 'Invalid matchId' };
+      }
+      if (typeof parsed.turnId !== 'number' || !Number.isSafeInteger(parsed.turnId) || parsed.turnId < 0) {
+        return { ok: false, code: 'INVALID_TURN_ID', error: 'turnId must be a non-negative integer' };
+      }
+      if (typeof parsed.playerId !== 'string' || !parsed.playerId.trim() || parsed.playerId.length > 128) {
+        return { ok: false, code: 'INVALID_BATTER_ID', error: 'Invalid playerId' };
+      }
+      return {
+        ok: true,
+        data: {
+          type: 'SUBMIT_NEXT_BATTER',
+          matchId: parsed.matchId.trim(),
+          turnId: parsed.turnId,
+          playerId: parsed.playerId.trim(),
+        },
+      };
+    }
+
+    case 'AUTO_PLAY_MATCH': {
+      if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
+        return { ok: false, code: 'INVALID_MATCH_ID', error: 'AUTO_PLAY_MATCH requires a specific matchId' };
+      }
+      return {
+        ok: true,
+        data: {
+          type: 'AUTO_PLAY_MATCH',
+          matchId: parsed.matchId.trim(),
+        },
+      };
     }
 
     default:
