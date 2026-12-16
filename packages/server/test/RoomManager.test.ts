@@ -1033,4 +1033,30 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     room.handleMessage(makeSender('u1', 'User1'), { type: 'END_AUCTION' });
     assert.equal(room.state.phase, 'COMPLETED');
   });
+
+  test('broadcast serializes JSON once and delivers identical raw frame via sendRaw to all sockets', () => {
+    const room = manager.createRoom('u1', 'XI-RAW1');
+    const raw1: string[] = [];
+    const raw2: string[] = [];
+    room.addConnection('u1', { userId: 'u1', send: () => {}, sendRaw: (r) => raw1.push(r) });
+    room.addConnection('u2', { userId: 'u2', send: () => {}, sendRaw: (r) => raw2.push(r) });
+
+    const origStringify = JSON.stringify;
+    let stringifyCalls = 0;
+    (JSON as any).stringify = (...args: any[]) => {
+      stringifyCalls += 1;
+      return origStringify.apply(JSON, args as any);
+    };
+
+    try {
+      room.broadcast({ type: 'NEXT_SET_QUEUED', setCode: 'BAT' });
+    } finally {
+      (JSON as any).stringify = origStringify;
+    }
+
+    assert.equal(stringifyCalls, 1);
+    assert.equal(raw1.length, 1);
+    assert.equal(raw2.length, 1);
+    assert.equal(raw1[0], raw2[0]);
+  });
 });

@@ -21,5 +21,6 @@ export const MIN_PLAYER_BASE_PRICE_LAKHS: number = getLowestBasePriceLakhs(CANON
 
 export * from './rules/bidding';
 export * from './rules/clockSync';
+export * from './rules/reconnect';
 export * from './rules/seqTracker';
 export * from './rules/teamRating';

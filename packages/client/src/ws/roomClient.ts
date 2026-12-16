@@ -6,6 +6,7 @@ import {
   ClockSyncTracker,
   RoomSequenceTracker,
   applyRoomServerEvent,
+  computeReconnectDelayMs,
   hydrateWireTeamRosters,
 } from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
@@ -49,6 +50,7 @@ export class RoomClient {
   private localState: RoomState | null = null;
   private seqTracker = new RoomSequenceTracker();
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
 
   public getClockOffsetMs(): number {
     return this.clockSync.getOffsetMs();
@@ -237,6 +239,7 @@ export class RoomClient {
 
   public disconnect() {
     this.isExplicitlyClosed = true;
+    this.reconnectAttempt = 0;
     this.stopHeartbeat();
     this.stopSyncBurst();
     if (this.resyncTimer) {
@@ -284,6 +287,7 @@ export class RoomClient {
 
     switch (msg.type) {
       case 'AUTH_OK':
+        this.reconnectAttempt = 0;
         this.clockSync.reset();
         this.hasInitialSync = false;
         this.startSyncBurst();
@@ -410,12 +414,14 @@ export class RoomClient {
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
+    const delayMs = computeReconnectDelayMs(this.reconnectAttempt, Math.random());
+    this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.isExplicitlyClosed) {
-        console.log(`[WS CLIENT] Attempting reconnect to ${this.roomCode}...`);
+        console.log(`[WS CLIENT] Attempting reconnect to ${this.roomCode} (attempt ${this.reconnectAttempt}, delay ${delayMs}ms)...`);
         this.connect();
       }
-    }, 2000);
+    }, delayMs);
   }
 }

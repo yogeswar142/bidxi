@@ -632,6 +632,11 @@ export function createAuctionHttpServer(options: CreateServerOptions = {}) {
           ws.send(JSON.stringify(msg));
         }
       },
+      sendRaw: (rawJson: string) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(rawJson);
+        }
+      },
       close: (code = 4000, reason = 'Closed') => {
         if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
           ws.close(code, reason);

@@ -32,6 +32,7 @@ import {
 export interface RoomConnection {
   userId: string;
   send: (msg: ServerMessage) => void;
+  sendRaw?: (rawJson: string) => void;
   close?: (code?: number, reason?: string) => void;
 }
 
@@ -96,9 +97,16 @@ function isSyncDebugEnabled(): boolean {
   return raw === '1' || raw === 'true';
 }
 
-function logServerSyncTiming(roomCode: string, scope: 'BROADCAST' | 'UNICAST', msg: ServerMessage, recipientCount: number) {
+function logServerSyncTiming(
+  roomCode: string,
+  scope: 'BROADCAST' | 'UNICAST',
+  msg: ServerMessage,
+  recipientCount: number,
+  preSerialized?: string
+) {
   if (!isSyncDebugEnabled()) return;
-  const bytes = Buffer.byteLength(JSON.stringify(msg), 'utf8');
+  const raw = preSerialized ?? JSON.stringify(msg);
+  const bytes = Buffer.byteLength(raw, 'utf8');
   const lotNumber =
     msg.type === 'BID_UPDATE' || msg.type === 'LOT_STARTED' || msg.type === 'LOT_SOLD' || msg.type === 'LOT_UNSOLD'
       ? msg.lotNumber
@@ -1727,10 +1735,15 @@ export class MemoryRoom {
       seq: (msg as any).seq ?? this.eventSeq,
       serverTime: msg.serverTime ?? Date.now(),
     } as ServerMessage;
-    logServerSyncTiming(this.state.roomCode, 'BROADCAST', stamped, this.connections.size);
+    const raw = JSON.stringify(stamped);
+    logServerSyncTiming(this.state.roomCode, 'BROADCAST', stamped, this.connections.size, raw);
     for (const conn of this.connections.values()) {
       try {
-        conn.send(stamped);
+        if (conn.sendRaw) {
+          conn.sendRaw(raw);
+        } else {
+          conn.send(stamped);
+        }
       } catch (e) {
         console.error('Error broadcasting to connection:', e);
       }
