@@ -29,6 +29,9 @@ import { RoomPersistenceQueue } from '../src/db/roomPersistence.js';
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
 
+const TEST_MONGO_DB = process.env.MONGODB_TEST_DB?.trim() || 'bidxi_test';
+process.env.MONGODB_DB = TEST_MONGO_DB;
+
 function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = net.createServer();
@@ -259,7 +262,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
 
   if (isMongoConfigured()) {
     test(
-      'Atlas bidxi_dev rooms indexes, IXSCAN active lookup, version guard, 30s takeover guard, DB disconnect recovery, and kill+restart mid-lot restore',
+      'Atlas test database rooms indexes, IXSCAN active lookup, version guard, 30s takeover guard, DB disconnect recovery, and kill+restart mid-lot restore',
       { timeout: 90_000 },
       async () => {
         assertSafeTestDatabase(getConfiguredMongoDbName());
@@ -372,7 +375,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
           await new Promise((r) => setTimeout(r, 180));
           assert.ok(flakyQueue.getStats().totalWritesFailed > 0);
 
-          // Restore Mongo -> retry catches up automatically in bidxi_dev!
+          // Restore Mongo -> retry catches up automatically in test database!
           simulateDbOutage = false;
           await new Promise((r) => setTimeout(r, 400));
           const caughtUpDoc = await roomsRepo.findByCode(outageCode);
@@ -381,13 +384,13 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
           assert.equal(caughtUpDoc.snapshot.teamRosters['CSK'].players.length, 1);
           mgr.clearAllForTest();
 
-          // 5. Real child-process kill (SIGKILL) & restart mid-lot against Atlas bidxi_dev!
+          // 5. Real child-process kill (SIGKILL) & restart mid-lot against Atlas test database!
           const port = await getFreePort();
           const serverEnv = {
             ...process.env,
             PORT: String(port),
             HOST: '127.0.0.1',
-            MONGODB_DB: 'bidxi_dev',
+            MONGODB_DB: TEST_MONGO_DB,
             ROOM_RESTORE_STALE_MS: '0',
           };
           const serverEntry = path.resolve(process.cwd(), 'dist-node/dev-server.js');
@@ -469,7 +472,7 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             proc1.kill('SIGKILL');
             await new Promise<void>((resolve) => proc1.once('exit', () => resolve()));
 
-            // Boot fresh Server Instance 2 against same Atlas bidxi_dev
+            // Boot fresh Server Instance 2 against same Atlas test database
             proc2 = spawn('node', [serverEntry], { cwd: process.cwd(), env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] });
             await waitForHealth(port);
 
@@ -527,10 +530,15 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
             assert.ok(typeof completedMsg.summary.teamRatings[0].headlineSummary === 'string');
             assert.ok(Array.isArray(completedMsg.summary.teamRatings[0].pros));
             assert.ok(Array.isArray(completedMsg.summary.teamRatings[0].cons));
-            await new Promise((r) => setTimeout(r, 250));
-            const pastRes = await (await fetch(`http://127.0.0.1:${port}/api/user/past-rooms`, {
-              headers: { Authorization: `Bearer ${regHost.token}` },
-            })).json();
+            let pastRes: any = { rooms: [] };
+            const pastDeadline = Date.now() + 3000;
+            while (Date.now() < pastDeadline) {
+              pastRes = await (await fetch(`http://127.0.0.1:${port}/api/user/past-rooms`, {
+                headers: { Authorization: `Bearer ${regHost.token}` },
+              })).json();
+              if (pastRes.rooms?.some((r: any) => r.roomCode === killRoomCode)) break;
+              await new Promise((r) => setTimeout(r, 150));
+            }
             assert.ok(pastRes.rooms.some((r: any) => r.roomCode === killRoomCode));
 
             hWs2.close();

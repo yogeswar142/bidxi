@@ -1128,6 +1128,7 @@ export class MemoryRoom {
     this.state.currentLotIndex = index;
     this.state.upcomingSets = upcomingSets;
     this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, index + 1);
+    this.state.queuedNextSet = this.state.queuedNextSet ?? null;
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
