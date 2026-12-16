@@ -1,0 +1,1144 @@
+import {
+  BallEvent,
+  BatterInningsStats,
+  BattingTactic,
+  BowlerInningsStats,
+  BowlingPlacement,
+  MatchInningsDelta,
+  MatchInningsPublicState,
+  MatchPublicState,
+  MatchSimState,
+  MatchTurnState,
+  OverSummary,
+  Player,
+  RoomState,
+  SeededRng,
+  TOURNAMENT_MAX_OVERSEAS_XI,
+  TournamentFixture,
+  TournamentFixtureResult,
+  TournamentState,
+  autoSelectBowler,
+  autoSelectNextBatter,
+  buildOptimalLegalXI,
+  chooseAiOverDecisions,
+  createMatchSimulation,
+  extractMatchFixtureResult,
+  getActiveInnings,
+  getEligibleBowlers,
+  getRoundPlayableFixtures,
+  getTeamSetup,
+  recordTournamentMatchResult,
+  simulateOverSegment,
+  startSecondInnings,
+  toSimPlayer,
+  validateMatchXI,
+} from '@ipl-mock-auction/shared';
+import type { CompactActiveMatchPersistence } from '../db/roomsRepository.js';
+
+export interface TournamentRunnerTimingOptions {
+  xiPrepSeconds: number;
+  matchTurnSeconds: number;
+  nextBatterSeconds: number;
+}
+
+export interface TournamentHostCallbacks {
+  getState: () => RoomState;
+  isDisposed: () => boolean;
+  isUserConnected: (userId: string) => boolean;
+  broadcast: (msg: any) => void;
+  sendToUser: (userId: string, msg: any) => void;
+  persistImmediate: (reason: string) => void;
+  scheduleDebouncedPersist: (reason: string) => void;
+  onTournamentCompleted: (tournament: TournamentState) => void;
+}
+
+type ActiveInningsKey = 'innings1' | 'innings2' | 'superOver1' | 'superOver2';
+
+interface PendingBattingLock {
+  turnId: number;
+  tactic: BattingTactic;
+  nextBatterId?: string;
+}
+
+interface PendingBowlingLock {
+  turnId: number;
+  bowlerId: string;
+  placement: BowlingPlacement;
+}
+
+interface RuntimeMatch {
+  matchId: string;
+  roundNumber: number;
+  round: TournamentFixture['round'];
+  label: string;
+  teamACode: string;
+  teamBCode: string;
+  turnId: number;
+  turnState: MatchTurnState;
+  isPlayoff: boolean;
+  xiPrepEndsAt: number | null;
+  turnEndsAt: number | null;
+  pausedRemainingMs: number | null;
+  submittedXIs: Record<string, string[]>;
+  battingLock: PendingBattingLock | null;
+  bowlingLock: PendingBowlingLock | null;
+  autoPlayVotes: Set<string>;
+  simState: MatchSimState | null;
+  recentBalls: BallEvent[];
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+function toPublicInnings(inn: MatchSimState['innings1'] | null): MatchInningsPublicState | null {
+  if (!inn) return null;
+  const { currentOverTactic: _t, currentOverPlacement: _p, ...rest } = inn;
+  return {
+    ...rest,
+    extras: { ...rest.extras },
+    batters: { ...rest.batters },
+    bowlers: { ...rest.bowlers },
+    unusedBatterIds: [...rest.unusedBatterIds],
+  };
+}
+
+function getActiveInningsKey(sim: MatchSimState): ActiveInningsKey | null {
+  switch (sim.phase) {
+    case 'FIRST_INNINGS':
+      return 'innings1';
+    case 'SECOND_INNINGS':
+      return 'innings2';
+    case 'SUPER_OVER_FIRST':
+      return 'superOver1';
+    case 'SUPER_OVER_SECOND':
+      return 'superOver2';
+    default:
+      return null;
+  }
+}
+
+export class TournamentMatchRunner {
+  private matches = new Map<string, RuntimeMatch>();
+  private readonly callbacks: TournamentHostCallbacks;
+  private readonly timing: TournamentRunnerTimingOptions;
+
+  constructor(callbacks: TournamentHostCallbacks, timing: TournamentRunnerTimingOptions) {
+    this.callbacks = callbacks;
+    this.timing = timing;
+  }
+
+  public disposeTimers(): void {
+    for (const m of this.matches.values()) {
+      if (m.timer) {
+        clearTimeout(m.timer);
+        m.timer = null;
+      }
+    }
+  }
+
+  public reset(): void {
+    this.disposeTimers();
+    this.matches.clear();
+  }
+
+  public startTournament(tournament: TournamentState): void {
+    this.reset();
+    const state = this.callbacks.getState();
+    state.phase = 'TOURNAMENT';
+    state.isPaused = false;
+    state.restoredPauseNotice = false;
+    state.pausedRemainingMs = null;
+
+    const roundFixtures = getRoundPlayableFixtures(tournament);
+    const roundIds = new Set(roundFixtures.map((f) => f.matchId));
+    state.tournament = {
+      ...tournament,
+      fixtures: tournament.fixtures.map((f) =>
+        roundIds.has(f.matchId) ? { ...f, status: 'IN_PROGRESS' } : f
+      ),
+    };
+
+    const activeMatches: Record<string, MatchPublicState> = {};
+    for (const fx of roundFixtures) {
+      const m = this.createRuntimeMatchForFixture(fx);
+      this.matches.set(fx.matchId, m);
+      activeMatches[fx.matchId] = this.toPublicMatch(m);
+    }
+    state.activeMatches = activeMatches;
+
+    this.callbacks.broadcast({
+      type: 'TOURNAMENT_STARTED',
+      tournament: state.tournament,
+      activeMatches,
+    });
+    this.callbacks.persistImmediate('tournament_started');
+
+    for (const m of this.matches.values()) {
+      this.scheduleMatchTimer(m);
+    }
+  }
+
+  public toPersistenceMap(): Record<string, CompactActiveMatchPersistence> | null {
+    if (this.matches.size === 0) return null;
+    const out: Record<string, CompactActiveMatchPersistence> = {};
+    for (const [matchId, m] of this.matches.entries()) {
+      out[matchId] = {
+        matchId: m.matchId,
+        roundNumber: m.roundNumber,
+        round: m.round,
+        label: m.label,
+        teamACode: m.teamACode,
+        teamBCode: m.teamBCode,
+        turnId: m.turnId,
+        turnState: m.turnState,
+        isPlayoff: m.isPlayoff,
+        xiPrepEndsAt: m.xiPrepEndsAt,
+        turnEndsAt: m.turnEndsAt,
+        pausedRemainingMs: m.pausedRemainingMs,
+        submittedXIs: { ...m.submittedXIs },
+        battingLock: m.battingLock ? { ...m.battingLock } : null,
+        bowlingLock: m.bowlingLock ? { ...m.bowlingLock } : null,
+        autoPlayVotes: Array.from(m.autoPlayVotes),
+        simState: m.simState,
+        recentBalls: m.recentBalls,
+      };
+    }
+    return out;
+  }
+
+  public restoreFromPersistence(
+    activeMatchSims: Record<string, CompactActiveMatchPersistence> | null | undefined,
+    docUpdatedAtMs: number
+  ): void {
+    this.reset();
+    if (!activeMatchSims) return;
+
+    const state = this.callbacks.getState();
+    const publicMap: Record<string, MatchPublicState> = {};
+
+    for (const [matchId, p] of Object.entries(activeMatchSims)) {
+      const deadline = p.turnState === 'XI_PREP' ? p.xiPrepEndsAt : p.turnEndsAt;
+      const defaultMs = this.getDefaultDurationMs(p.turnState);
+      const restoredRem =
+        p.turnState === 'COMPLETED'
+          ? null
+          : Math.max(
+              5000,
+              p.pausedRemainingMs ?? (deadline ? Math.max(0, deadline - docUpdatedAtMs) : defaultMs)
+            );
+
+      const m: RuntimeMatch = {
+        matchId: p.matchId,
+        roundNumber: p.roundNumber,
+        round: p.round,
+        label: p.label,
+        teamACode: p.teamACode,
+        teamBCode: p.teamBCode,
+        turnId: p.turnId,
+        turnState: p.turnState,
+        isPlayoff: p.isPlayoff,
+        xiPrepEndsAt: null,
+        turnEndsAt: null,
+        pausedRemainingMs: restoredRem,
+        submittedXIs: { ...(p.submittedXIs || {}) },
+        battingLock: p.battingLock ? { ...p.battingLock } : null,
+        bowlingLock: p.bowlingLock ? { ...p.bowlingLock } : null,
+        autoPlayVotes: new Set(p.autoPlayVotes || []),
+        simState: p.simState,
+        recentBalls: p.recentBalls || [],
+        timer: null,
+      };
+      this.matches.set(matchId, m);
+      publicMap[matchId] = this.toPublicMatch(m);
+    }
+
+    state.activeMatches = publicMap;
+  }
+
+  public pause(): Record<string, number> {
+    const now = Date.now();
+    const pausedRemainingByMatch: Record<string, number> = {};
+    const state = this.callbacks.getState();
+
+    for (const m of this.matches.values()) {
+      if (m.turnState === 'COMPLETED') continue;
+      if (m.timer) {
+        clearTimeout(m.timer);
+        m.timer = null;
+      }
+      const deadline = m.turnState === 'XI_PREP' ? m.xiPrepEndsAt : m.turnEndsAt;
+      const remMs = deadline !== null ? Math.max(1000, deadline - now) : this.getDefaultDurationMs(m.turnState);
+      m.pausedRemainingMs = remMs;
+      m.xiPrepEndsAt = null;
+      m.turnEndsAt = null;
+      pausedRemainingByMatch[m.matchId] = remMs;
+      if (state.activeMatches?.[m.matchId]) {
+        state.activeMatches[m.matchId] = this.toPublicMatch(m);
+      }
+    }
+
+    return pausedRemainingByMatch;
+  }
+
+  public resume(): Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null }> {
+    const now = Date.now();
+    const deadlines: Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null }> = {};
+    const state = this.callbacks.getState();
+
+    for (const m of this.matches.values()) {
+      if (m.turnState === 'COMPLETED') continue;
+      const remMs = Math.max(1000, m.pausedRemainingMs ?? this.getDefaultDurationMs(m.turnState));
+      m.pausedRemainingMs = null;
+      if (m.turnState === 'XI_PREP') {
+        m.xiPrepEndsAt = now + remMs;
+        m.turnEndsAt = null;
+      } else {
+        m.xiPrepEndsAt = null;
+        m.turnEndsAt = now + remMs;
+      }
+      deadlines[m.matchId] = { turnEndsAt: m.turnEndsAt, xiPrepEndsAt: m.xiPrepEndsAt };
+      if (state.activeMatches?.[m.matchId]) {
+        state.activeMatches[m.matchId] = this.toPublicMatch(m);
+      }
+      this.scheduleMatchTimer(m, remMs);
+    }
+
+    return deadlines;
+  }
+
+  public handleSubmitMatchXI(userId: string, matchId: string, turnId: number, playerIds: string[]): void {
+    const state = this.callbacks.getState();
+    const m = this.matches.get(matchId);
+    if (!m || state.isPaused) return;
+
+    const teamCode = this.getOwnedTeamInMatch(userId, m);
+    if (!teamCode) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NOT_MATCH_CAPTAIN',
+        message: 'Only the franchise captain can submit the Playing XI for this match.',
+      });
+      return;
+    }
+
+    // Silently ignore late or duplicate locks
+    if (m.turnState !== 'XI_PREP' || turnId !== m.turnId || m.submittedXIs[teamCode]) {
+      return;
+    }
+
+    const squad = this.getTeamPlayers(teamCode);
+    const check = validateMatchXI(playerIds, squad, TOURNAMENT_MAX_OVERSEAS_XI);
+    if (!check.valid) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'INVALID_MATCH_XI',
+        message: check.reasons[0] || 'Invalid Playing XI.',
+      });
+      return;
+    }
+
+    m.submittedXIs[teamCode] = [...playerIds];
+    const xiSubmitted = {
+      teamA: Boolean(m.submittedXIs[m.teamACode]),
+      teamB: Boolean(m.submittedXIs[m.teamBCode]),
+    };
+
+    if (state.activeMatches?.[m.matchId]) {
+      state.activeMatches[m.matchId].xiSubmitted = xiSubmitted;
+    }
+
+    this.callbacks.broadcast({
+      type: 'MATCH_XI_LOCKED',
+      matchId: m.matchId,
+      turnId: m.turnId,
+      teamCode,
+      xiSubmitted,
+    });
+
+    if (xiSubmitted.teamA && xiSubmitted.teamB) {
+      this.clearMatchTimer(m);
+      this.finalizeXiPrepAndStartMatch(m);
+    } else {
+      this.callbacks.scheduleDebouncedPersist('match_xi_locked');
+    }
+  }
+
+  public handleSubmitBattingTactic(
+    userId: string,
+    matchId: string,
+    turnId: number,
+    tactic: BattingTactic,
+    nextBatterId?: string
+  ): void {
+    const state = this.callbacks.getState();
+    const m = this.matches.get(matchId);
+    if (!m || !m.simState || state.isPaused) return;
+
+    const innings = getActiveInnings(m.simState);
+    if (!innings) return;
+
+    const battingOwner = state.teamAssignments[innings.battingTeamCode];
+    if (battingOwner !== userId) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NOT_BATTING_CAPTAIN',
+        message: 'Only the batting captain can select batting tactics.',
+      });
+      return;
+    }
+
+    // Silently ignore late or duplicate submissions
+    if (m.turnState !== 'OVER_LOCK' || turnId !== m.turnId || m.battingLock !== null) {
+      return;
+    }
+
+    if (nextBatterId !== undefined) {
+      if (!innings.unusedBatterIds.includes(nextBatterId)) {
+        this.callbacks.sendToUser(userId, {
+          type: 'ERROR',
+          code: 'INVALID_BATTER',
+          message: 'Selected batter is not available in the unused batting order.',
+        });
+        return;
+      }
+    }
+
+    m.battingLock = {
+      turnId: m.turnId,
+      tactic,
+      ...(nextBatterId ? { nextBatterId } : {}),
+    };
+
+    const battingLocked = true;
+    const bowlingLocked = m.bowlingLock !== null && m.bowlingLock.turnId === m.turnId;
+    if (state.activeMatches?.[m.matchId]) {
+      state.activeMatches[m.matchId].battingLocked = battingLocked;
+      state.activeMatches[m.matchId].bowlingLocked = bowlingLocked;
+    }
+
+    this.callbacks.broadcast({
+      type: 'MATCH_TURN_LOCKED',
+      matchId: m.matchId,
+      turnId: m.turnId,
+      side: 'BATTING',
+      teamCode: innings.battingTeamCode,
+      battingLocked,
+      bowlingLocked,
+    });
+
+    if (bowlingLocked) {
+      this.clearMatchTimer(m);
+      this.resolveOverTurn(m);
+    } else {
+      this.callbacks.scheduleDebouncedPersist('match_turn_locked');
+    }
+  }
+
+  public handleSubmitBowlingPlan(
+    userId: string,
+    matchId: string,
+    turnId: number,
+    bowlerId: string,
+    placement: BowlingPlacement
+  ): void {
+    const state = this.callbacks.getState();
+    const m = this.matches.get(matchId);
+    if (!m || !m.simState || state.isPaused) return;
+
+    const innings = getActiveInnings(m.simState);
+    if (!innings) return;
+
+    const bowlingOwner = state.teamAssignments[innings.bowlingTeamCode];
+    if (bowlingOwner !== userId) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NOT_BOWLING_CAPTAIN',
+        message: 'Only the bowling captain can select the bowler and field placement.',
+      });
+      return;
+    }
+
+    // Silently ignore late or duplicate submissions
+    if (m.turnState !== 'OVER_LOCK' || turnId !== m.turnId || m.bowlingLock !== null) {
+      return;
+    }
+
+    const eligibleBowlers = getEligibleBowlers(m.simState, innings);
+    if (!eligibleBowlers.some((b) => b.id === bowlerId)) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'INVALID_BOWLER',
+        message: 'Selected bowler is not eligible or has exhausted the over limit.',
+      });
+      return;
+    }
+
+    m.bowlingLock = {
+      turnId: m.turnId,
+      bowlerId,
+      placement,
+    };
+
+    const battingLocked = m.battingLock !== null && m.battingLock.turnId === m.turnId;
+    const bowlingLocked = true;
+    if (state.activeMatches?.[m.matchId]) {
+      state.activeMatches[m.matchId].battingLocked = battingLocked;
+      state.activeMatches[m.matchId].bowlingLocked = bowlingLocked;
+    }
+
+    this.callbacks.broadcast({
+      type: 'MATCH_TURN_LOCKED',
+      matchId: m.matchId,
+      turnId: m.turnId,
+      side: 'BOWLING',
+      teamCode: innings.bowlingTeamCode,
+      battingLocked,
+      bowlingLocked,
+    });
+
+    if (battingLocked) {
+      this.clearMatchTimer(m);
+      this.resolveOverTurn(m);
+    } else {
+      this.callbacks.scheduleDebouncedPersist('match_turn_locked');
+    }
+  }
+
+  public handleSubmitNextBatter(userId: string, matchId: string, turnId: number, playerId: string): void {
+    const state = this.callbacks.getState();
+    const m = this.matches.get(matchId);
+    if (!m || !m.simState || state.isPaused) return;
+
+    const innings = getActiveInnings(m.simState);
+    if (!innings) return;
+
+    const battingOwner = state.teamAssignments[innings.battingTeamCode];
+    if (battingOwner !== userId) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NOT_BATTING_CAPTAIN',
+        message: 'Only the batting captain can send in the next batter.',
+      });
+      return;
+    }
+
+    // Silently ignore late or duplicate submissions
+    if (m.turnState !== 'BATTER_LOCK' || turnId !== m.turnId) {
+      return;
+    }
+
+    if (!innings.unusedBatterIds.includes(playerId)) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'INVALID_BATTER',
+        message: 'Selected batter is not available in the unused batting order.',
+      });
+      return;
+    }
+
+    this.clearMatchTimer(m);
+    this.resolveNextBatterTurn(m, playerId);
+  }
+
+  public handleAutoPlayMatch(userId: string, matchId: string): void {
+    const state = this.callbacks.getState();
+    const m = this.matches.get(matchId);
+    if (!m) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'MATCH_NOT_FOUND',
+        message: `Match ${matchId} is not active in the current round.`,
+      });
+      return;
+    }
+    if (m.turnState === 'COMPLETED') {
+      return;
+    }
+
+    const ownerA = state.teamAssignments[m.teamACode];
+    const ownerB = state.teamAssignments[m.teamBCode];
+    const isCaptainA = ownerA === userId;
+    const isCaptainB = ownerB === userId;
+    const isHost = state.hostId === userId;
+
+    if (!isCaptainA && !isCaptainB && !isHost) {
+      this.callbacks.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NOT_ALLOWED',
+        message: 'Only match captains or the room host can request auto-play.',
+      });
+      return;
+    }
+
+    const connectedA = Boolean(ownerA && this.callbacks.isUserConnected(ownerA));
+    const connectedB = Boolean(ownerB && this.callbacks.isUserConnected(ownerB));
+
+    // Non-playing host may auto-play alone ONLY when at least one captain is disconnected
+    if (isHost && !isCaptainA && !isCaptainB) {
+      if (connectedA && connectedB) {
+        this.callbacks.sendToUser(userId, {
+          type: 'ERROR',
+          code: 'CAPTAINS_CONNECTED',
+          message: 'Both captains must agree to auto-play while both are connected.',
+        });
+        return;
+      }
+      this.executeAutoPlayMatch(m);
+      return;
+    }
+
+    const voterTeam = isCaptainA ? m.teamACode : m.teamBCode;
+    if (!m.autoPlayVotes.has(voterTeam)) {
+      m.autoPlayVotes.add(voterTeam);
+      const autoPlayVotes = Array.from(m.autoPlayVotes);
+      if (state.activeMatches?.[m.matchId]) {
+        state.activeMatches[m.matchId].autoPlayVotes = autoPlayVotes;
+      }
+      this.callbacks.broadcast({
+        type: 'MATCH_AUTO_PLAY_VOTED',
+        matchId: m.matchId,
+        teamCode: voterTeam,
+        autoPlayVotes,
+      });
+    }
+
+    const bothAgreed = m.autoPlayVotes.has(m.teamACode) && m.autoPlayVotes.has(m.teamBCode);
+    const otherDisconnectedAsHost =
+      isHost && ((isCaptainA && !connectedB) || (isCaptainB && !connectedA));
+
+    if (bothAgreed || otherDisconnectedAsHost) {
+      this.executeAutoPlayMatch(m);
+    } else {
+      this.callbacks.scheduleDebouncedPersist('match_autoplay_voted');
+    }
+  }
+
+  private getDefaultDurationMs(turnState: MatchTurnState): number {
+    if (turnState === 'XI_PREP') return Math.max(10, this.timing.xiPrepSeconds * 1000);
+    if (turnState === 'BATTER_LOCK') return Math.max(10, this.timing.nextBatterSeconds * 1000);
+    return Math.max(10, this.timing.matchTurnSeconds * 1000);
+  }
+
+  private clearMatchTimer(m: RuntimeMatch): void {
+    if (m.timer) {
+      clearTimeout(m.timer);
+      m.timer = null;
+    }
+  }
+
+  private scheduleMatchTimer(m: RuntimeMatch, durationMs?: number): void {
+    this.clearMatchTimer(m);
+    if (this.callbacks.isDisposed() || this.callbacks.getState().isPaused || m.turnState === 'COMPLETED') {
+      return;
+    }
+
+    const delayMs = durationMs ?? this.getDefaultDurationMs(m.turnState);
+    const expectedTurnId = m.turnId;
+    const expectedTurnState = m.turnState;
+
+    m.timer = setTimeout(() => {
+      m.timer = null;
+      if (
+        this.callbacks.isDisposed() ||
+        this.callbacks.getState().isPaused ||
+        m.turnId !== expectedTurnId ||
+        m.turnState !== expectedTurnState
+      ) {
+        return;
+      }
+
+      if (m.turnState === 'XI_PREP') {
+        this.finalizeXiPrepAndStartMatch(m);
+      } else if (m.turnState === 'OVER_LOCK') {
+        this.resolveOverTurn(m);
+      } else if (m.turnState === 'BATTER_LOCK') {
+        this.resolveNextBatterTurn(m);
+      }
+    }, delayMs);
+  }
+
+  private createRuntimeMatchForFixture(fx: TournamentFixture): RuntimeMatch {
+    const now = Date.now();
+    const prepMs = this.getDefaultDurationMs('XI_PREP');
+    return {
+      matchId: fx.matchId,
+      roundNumber: fx.roundNumber,
+      round: fx.round,
+      label: fx.label,
+      teamACode: fx.teamACode!,
+      teamBCode: fx.teamBCode!,
+      turnId: 0,
+      turnState: 'XI_PREP',
+      isPlayoff: fx.round !== 'LEAGUE',
+      xiPrepEndsAt: now + prepMs,
+      turnEndsAt: null,
+      pausedRemainingMs: null,
+      submittedXIs: {},
+      battingLock: null,
+      bowlingLock: null,
+      autoPlayVotes: new Set<string>(),
+      simState: null,
+      recentBalls: [],
+      timer: null,
+    };
+  }
+
+  private getOwnedTeamInMatch(userId: string, m: RuntimeMatch): string | null {
+    const assignments = this.callbacks.getState().teamAssignments;
+    if (assignments[m.teamACode] === userId) return m.teamACode;
+    if (assignments[m.teamBCode] === userId) return m.teamBCode;
+    return null;
+  }
+
+  private getTeamPlayers(teamCode: string): Player[] {
+    const roster = this.callbacks.getState().teamRosters[teamCode];
+    return roster ? roster.players.map((entry) => entry.player) : [];
+  }
+
+  private ensureSimSetupForTeam(m: RuntimeMatch, teamCode: string) {
+    const players = this.getTeamPlayers(teamCode);
+    const byId = new Map(players.map((p) => [p.id, p]));
+    const submitted = m.submittedXIs[teamCode];
+
+    if (submitted && submitted.length === 11 && submitted.every((id) => byId.has(id))) {
+      return {
+        teamCode,
+        xi: submitted.map((id) => toSimPlayer(byId.get(id)!)),
+      };
+    }
+
+    const optimal = buildOptimalLegalXI(players, TOURNAMENT_MAX_OVERSEAS_XI);
+    m.submittedXIs[teamCode] = optimal.map((p) => p.id);
+    return {
+      teamCode,
+      xi: optimal,
+    };
+  }
+
+  private finalizeXiPrepAndStartMatch(m: RuntimeMatch, emitBroadcast = true): void {
+    const teamA = this.ensureSimSetupForTeam(m, m.teamACode);
+    const teamB = this.ensureSimSetupForTeam(m, m.teamBCode);
+
+    const seed = `${this.callbacks.getState().roomCode}:${m.matchId}`;
+    const tossRng = new SeededRng(`${seed}:toss`);
+    const battingFirstCode = tossRng.next() < 0.5 ? m.teamACode : m.teamBCode;
+
+    const sim = createMatchSimulation({
+      matchId: m.matchId,
+      seed,
+      teamA,
+      teamB,
+      battingFirstCode,
+      isPlayoff: m.isPlayoff,
+    });
+
+    m.simState = sim;
+    m.turnId = 1;
+    m.turnState = 'OVER_LOCK';
+    m.xiPrepEndsAt = null;
+    m.pausedRemainingMs = null;
+    m.battingLock = null;
+    m.bowlingLock = null;
+    m.turnEndsAt = emitBroadcast ? Date.now() + this.getDefaultDurationMs('OVER_LOCK') : null;
+
+    const state = this.callbacks.getState();
+    const pub = this.toPublicMatch(m);
+    if (state.activeMatches) {
+      state.activeMatches[m.matchId] = pub;
+    }
+
+    if (emitBroadcast) {
+      this.callbacks.broadcast({
+        type: 'MATCH_STARTED',
+        matchId: m.matchId,
+        match: pub,
+      });
+      this.callbacks.persistImmediate('match_started');
+      this.scheduleMatchTimer(m);
+    }
+  }
+
+  private resolveOverTurn(m: RuntimeMatch): void {
+    if (!m.simState) return;
+    const sim = m.simState;
+    const innings = getActiveInnings(sim);
+    if (!innings) return;
+
+    const aiRng = new SeededRng(`${sim.matchId}:ai:${sim.rngState}:${m.turnId}`);
+    const ai = chooseAiOverDecisions(sim, innings, aiRng);
+    const bLock = m.battingLock && m.battingLock.turnId === m.turnId ? m.battingLock : null;
+    const wLock = m.bowlingLock && m.bowlingLock.turnId === m.turnId ? m.bowlingLock : null;
+
+    const eligibleBowlers = getEligibleBowlers(sim, innings);
+    const bowlerId =
+      wLock && eligibleBowlers.some((b) => b.id === wLock.bowlerId)
+        ? wLock.bowlerId
+        : ai.bowlerId || autoSelectBowler(sim, innings).id;
+
+    let nextBatterId = bLock?.nextBatterId;
+    if (innings.strikerId === null || innings.nonStrikerId === null) {
+      if (!nextBatterId || !innings.unusedBatterIds.includes(nextBatterId)) {
+        nextBatterId = autoSelectNextBatter(innings, getTeamSetup(sim, innings.battingTeamCode)) ?? undefined;
+      }
+    }
+
+    this.executeSegmentAndBroadcast(m, {
+      tactic: bLock ? bLock.tactic : ai.tactic,
+      bowlerId,
+      placement: wLock ? wLock.placement : ai.placement,
+      ...(nextBatterId ? { nextBatterId } : {}),
+    });
+  }
+
+  private resolveNextBatterTurn(m: RuntimeMatch, submittedBatterId?: string): void {
+    if (!m.simState) return;
+    const sim = m.simState;
+    const innings = getActiveInnings(sim);
+    if (!innings) return;
+
+    const battingTeam = getTeamSetup(sim, innings.battingTeamCode);
+    const chosenId =
+      submittedBatterId && innings.unusedBatterIds.includes(submittedBatterId)
+        ? submittedBatterId
+        : autoSelectNextBatter(innings, battingTeam);
+
+    const bowlerId = innings.activeBowlerId ?? autoSelectBowler(sim, innings).id;
+    this.executeSegmentAndBroadcast(m, {
+      tactic: innings.currentOverTactic,
+      bowlerId,
+      placement: innings.currentOverPlacement,
+      ...(chosenId ? { nextBatterId: chosenId } : {}),
+    });
+  }
+
+  private executeSegmentAndBroadcast(
+    m: RuntimeMatch,
+    input: { tactic: BattingTactic; bowlerId: string; placement: BowlingPlacement; nextBatterId?: string }
+  ): void {
+    const sim = m.simState!;
+    const inningsKey = getActiveInningsKey(sim)!;
+    const activeInnings = getActiveInnings(sim)!;
+    const prevOverCount = sim.overSummaries.length;
+    const hadInnings2Before = Boolean(sim.innings2);
+    const prevSuperOverCount = sim.superOverCount;
+    const hadSuperOver2Before = Boolean(sim.superOver2);
+
+    const out = simulateOverSegment(sim, input);
+    m.recentBalls = out.balls;
+    m.battingLock = null;
+    m.bowlingLock = null;
+
+    if (sim.phase === 'INNINGS_BREAK' || sim.phase === 'SUPER_OVER_PREP') {
+      startSecondInnings(sim);
+    }
+
+    let newInnings:
+      | {
+          key: 'innings2' | 'superOver1' | 'superOver2';
+          state: MatchInningsPublicState;
+          superOverCount?: number;
+        }
+      | undefined;
+
+    if (!hadInnings2Before && sim.innings2) {
+      const inn2 = toPublicInnings(sim.innings2)!;
+      newInnings = { key: 'innings2', state: inn2 };
+    } else if (sim.superOverCount > prevSuperOverCount && sim.superOver1) {
+      newInnings = {
+        key: 'superOver1',
+        state: toPublicInnings(sim.superOver1)!,
+        superOverCount: sim.superOverCount,
+      };
+    } else if (!hadSuperOver2Before && sim.superOver2) {
+      newInnings = {
+        key: 'superOver2',
+        state: toPublicInnings(sim.superOver2)!,
+        superOverCount: sim.superOverCount,
+      };
+    }
+
+    const updatedBatters: Record<string, BatterInningsStats> = {};
+    const touchedBatterIds = new Set<string>();
+    for (const b of out.balls) {
+      touchedBatterIds.add(b.strikerId);
+      touchedBatterIds.add(b.nonStrikerId);
+      if (b.dismissedBatterId) touchedBatterIds.add(b.dismissedBatterId);
+    }
+    if (activeInnings.strikerId) touchedBatterIds.add(activeInnings.strikerId);
+    if (activeInnings.nonStrikerId) touchedBatterIds.add(activeInnings.nonStrikerId);
+    for (const bid of touchedBatterIds) {
+      if (activeInnings.batters[bid]) {
+        updatedBatters[bid] = activeInnings.batters[bid];
+      }
+    }
+
+    const updatedBowlers: Record<string, BowlerInningsStats> = {};
+    const touchedBowlerIds = new Set<string>([input.bowlerId]);
+    for (const b of out.balls) touchedBowlerIds.add(b.bowlerId);
+    for (const wid of touchedBowlerIds) {
+      if (activeInnings.bowlers[wid]) {
+        updatedBowlers[wid] = activeInnings.bowlers[wid];
+      }
+    }
+
+    const overSummary: OverSummary | null =
+      sim.overSummaries.length > prevOverCount ? sim.overSummaries[sim.overSummaries.length - 1] : null;
+
+    const resolvedTurnId = m.turnId;
+    const isCompleted = sim.phase === 'COMPLETED';
+    m.turnState = isCompleted ? 'COMPLETED' : out.needsNextBatter ? 'BATTER_LOCK' : 'OVER_LOCK';
+    const nextTurnId = isCompleted ? resolvedTurnId : resolvedTurnId + 1;
+    m.turnId = nextTurnId;
+
+    const now = Date.now();
+    m.turnEndsAt = isCompleted
+      ? null
+      : now + this.getDefaultDurationMs(m.turnState);
+    m.pausedRemainingMs = null;
+
+    const inningsDelta: MatchInningsDelta = {
+      inningsKey,
+      runs: activeInnings.runs,
+      wickets: activeInnings.wickets,
+      legalBalls: activeInnings.legalBalls,
+      extras: { ...activeInnings.extras },
+      strikerId: activeInnings.strikerId,
+      nonStrikerId: activeInnings.nonStrikerId,
+      activeBowlerId: activeInnings.activeBowlerId,
+      lastOverBowlerId: activeInnings.lastOverBowlerId,
+      currentOverLegalBalls: activeInnings.currentOverLegalBalls,
+      currentOverRuns: activeInnings.currentOverRuns,
+      currentOverWickets: activeInnings.currentOverWickets,
+      currentOverExtras: activeInnings.currentOverExtras,
+      freeHitNextBall: activeInnings.freeHitNextBall,
+      consecutiveDots: activeInnings.consecutiveDots,
+      partnershipRuns: activeInnings.partnershipRuns,
+      partnershipBalls: activeInnings.partnershipBalls,
+      updatedBatters,
+      updatedBowlers,
+      unusedBatterIds: [...activeInnings.unusedBatterIds],
+      completed: activeInnings.completed,
+    };
+
+    const state = this.callbacks.getState();
+    if (state.activeMatches) {
+      state.activeMatches[m.matchId] = this.toPublicMatch(m);
+    }
+
+    this.callbacks.broadcast({
+      type: 'MATCH_OVER_RESULT',
+      matchId: m.matchId,
+      resolvedTurnId,
+      nextTurnId,
+      turnState: m.turnState,
+      phase: sim.phase,
+      turnEndsAt: m.turnEndsAt,
+      battingLocked: false,
+      bowlingLocked: false,
+      inningsDelta,
+      ...(newInnings ? { newInnings } : {}),
+      overSummary,
+      balls: out.balls,
+    });
+
+    if (isCompleted) {
+      this.completeMatch(m, false);
+    } else {
+      this.callbacks.persistImmediate('match_over');
+      this.scheduleMatchTimer(m);
+    }
+  }
+
+  private executeAutoPlayMatch(m: RuntimeMatch): void {
+    this.clearMatchTimer(m);
+    const state = this.callbacks.getState();
+    const wasXiPrep = m.turnState === 'XI_PREP' || !m.simState;
+    if (wasXiPrep) {
+      this.finalizeXiPrepAndStartMatch(m, false);
+    }
+
+    const sim = m.simState!;
+    let guard = 0;
+    while (sim.phase !== 'COMPLETED') {
+      guard += 1;
+      if (guard > 400) {
+        throw new Error(`Auto-play exceeded safety over guard for match ${m.matchId}`);
+      }
+      if (sim.phase === 'INNINGS_BREAK' || sim.phase === 'SUPER_OVER_PREP') {
+        startSecondInnings(sim);
+      }
+      const innings = getActiveInnings(sim);
+      if (!innings) break;
+
+      const aiRng = new SeededRng(`${sim.matchId}:autoplay:${sim.rngState}:${guard}`);
+      const ai = chooseAiOverDecisions(sim, innings, aiRng);
+      const nextBatter =
+        innings.strikerId === null || innings.nonStrikerId === null
+          ? autoSelectNextBatter(innings, getTeamSetup(sim, innings.battingTeamCode)) ?? undefined
+          : undefined;
+      const bowlerId = innings.activeBowlerId ?? (ai.bowlerId || autoSelectBowler(sim, innings).id);
+      const out = simulateOverSegment(sim, {
+        tactic: innings.currentOverLegalBalls > 0 ? innings.currentOverTactic : ai.tactic,
+        bowlerId,
+        placement: innings.currentOverLegalBalls > 0 ? innings.currentOverPlacement : ai.placement,
+        ...(nextBatter ? { nextBatterId: nextBatter } : {}),
+      });
+      m.recentBalls = out.balls;
+    }
+
+    m.turnState = 'COMPLETED';
+    m.xiPrepEndsAt = null;
+    m.turnEndsAt = null;
+    m.pausedRemainingMs = null;
+    m.battingLock = null;
+    m.bowlingLock = null;
+    if (state.activeMatches?.[m.matchId]) {
+      state.activeMatches[m.matchId] = this.toPublicMatch(m);
+    }
+
+    this.completeMatch(m, true);
+  }
+
+  private completeMatch(m: RuntimeMatch, autoPlayed: boolean): void {
+    this.clearMatchTimer(m);
+    const state = this.callbacks.getState();
+    if (!state.tournament || !m.simState) return;
+
+    const prevFixturesById = new Map(state.tournament.fixtures.map((f) => [f.matchId, f]));
+    const result: TournamentFixtureResult = extractMatchFixtureResult(m.simState);
+    const nextTournament = recordTournamentMatchResult(state.tournament, m.matchId, result);
+    state.tournament = nextTournament;
+    m.turnState = 'COMPLETED';
+    m.xiPrepEndsAt = null;
+    m.turnEndsAt = null;
+    m.pausedRemainingMs = null;
+    m.battingLock = null;
+    m.bowlingLock = null;
+    m.simState = null;
+
+    if (state.activeMatches && state.activeMatches[m.matchId]) {
+      const nextActive = { ...state.activeMatches };
+      delete nextActive[m.matchId];
+      state.activeMatches = nextActive;
+    }
+
+    const updatedFixtures = nextTournament.fixtures.filter((fx) => {
+      const prev = prevFixturesById.get(fx.matchId);
+      return (
+        !prev ||
+        prev.status !== fx.status ||
+        prev.teamACode !== fx.teamACode ||
+        prev.teamBCode !== fx.teamBCode ||
+        fx.matchId === m.matchId
+      );
+    });
+
+    this.callbacks.broadcast({
+      type: 'TOURNAMENT_MATCH_COMPLETED',
+      matchId: m.matchId,
+      result,
+      updatedFixtures,
+      standings: nextTournament.standings,
+      phase: nextTournament.phase,
+      championTeamCode: nextTournament.championTeamCode,
+      runnerUpTeamCode: nextTournament.runnerUpTeamCode,
+      autoPlayed,
+    });
+
+    if (nextTournament.phase === 'COMPLETED') {
+      this.reset();
+      state.phase = 'COMPLETED';
+      state.isPaused = false;
+      state.restoredPauseNotice = false;
+      state.pausedRemainingMs = null;
+      state.activeMatches = {};
+      this.callbacks.onTournamentCompleted(nextTournament);
+      this.callbacks.broadcast({
+        type: 'TOURNAMENT_COMPLETED',
+        tournament: nextTournament,
+      });
+      return;
+    }
+
+    // Check if every match in the current active round is finished -> start next round
+    const allCurrentDone = Array.from(this.matches.values()).every((rm) => rm.turnState === 'COMPLETED');
+    if (allCurrentDone) {
+      this.startNextRound(nextTournament);
+    } else {
+      this.callbacks.persistImmediate('match_completed');
+    }
+  }
+
+  private startNextRound(tournament: TournamentState): void {
+    const roundFixtures = getRoundPlayableFixtures(tournament);
+    if (roundFixtures.length === 0) return;
+
+    this.reset();
+    const state = this.callbacks.getState();
+    const startedIds = new Set(roundFixtures.map((f) => f.matchId));
+    state.tournament = {
+      ...tournament,
+      fixtures: tournament.fixtures.map((f) =>
+        startedIds.has(f.matchId) ? { ...f, status: 'IN_PROGRESS' } : f
+      ),
+    };
+
+    const nextRoundNum = roundFixtures[0].roundNumber;
+    const activeMatches: Record<string, MatchPublicState> = {};
+    for (const fx of roundFixtures) {
+      const m = this.createRuntimeMatchForFixture(fx);
+      this.matches.set(fx.matchId, m);
+      activeMatches[fx.matchId] = this.toPublicMatch(m);
+    }
+    state.activeMatches = activeMatches;
+
+    this.callbacks.broadcast({
+      type: 'TOURNAMENT_ROUND_STARTED',
+      roundNumber: nextRoundNum,
+      phase: state.tournament.phase,
+      activeMatches,
+    });
+    this.callbacks.persistImmediate('tournament_round_started');
+
+    for (const m of this.matches.values()) {
+      this.scheduleMatchTimer(m);
+    }
+  }
+
+  public toPublicMatch(m: RuntimeMatch): MatchPublicState {
+    const sim = m.simState;
+    return {
+      matchId: m.matchId,
+      roundNumber: m.roundNumber,
+      round: m.round,
+      label: m.label,
+      teamACode: m.teamACode,
+      teamBCode: m.teamBCode,
+      turnId: m.turnId,
+      turnState: m.turnState,
+      phase: sim ? sim.phase : 'XI_PREP',
+      isPlayoff: m.isPlayoff,
+      pitch: sim ? sim.pitch : null,
+      dewSecondInnings: sim ? sim.dewSecondInnings : false,
+      battingFirstCode: sim ? sim.battingFirstCode : null,
+      bowlingFirstCode: sim ? sim.bowlingFirstCode : null,
+      xiPrepEndsAt: m.xiPrepEndsAt,
+      turnEndsAt: m.turnEndsAt,
+      pausedRemainingMs: m.pausedRemainingMs,
+      xiSubmitted: {
+        teamA: Boolean(m.submittedXIs[m.teamACode]),
+        teamB: Boolean(m.submittedXIs[m.teamBCode]),
+      },
+      submittedXIs: m.turnState === 'XI_PREP' ? {} : { ...m.submittedXIs },
+      battingLocked: Boolean(m.battingLock && m.battingLock.turnId === m.turnId),
+      bowlingLocked: Boolean(m.bowlingLock && m.bowlingLock.turnId === m.turnId),
+      autoPlayVotes: Array.from(m.autoPlayVotes),
+      innings1: sim ? toPublicInnings(sim.innings1) : null,
+      innings2: sim?.innings2 ? toPublicInnings(sim.innings2) : null,
+      superOverCount: sim ? sim.superOverCount : 0,
+      superOver1: sim?.superOver1 ? toPublicInnings(sim.superOver1) : null,
+      superOver2: sim?.superOver2 ? toPublicInnings(sim.superOver2) : null,
+      overSummaries: sim ? [...sim.overSummaries] : [],
+      recentBalls: [...m.recentBalls],
+      result: null,
+    };
+  }
+}

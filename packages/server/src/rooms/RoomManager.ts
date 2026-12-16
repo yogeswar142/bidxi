@@ -15,6 +15,10 @@ import {
   validateBidAmount,
   calculateMaxAllowedBidLakhs,
   evaluateRoomTeamRatings,
+  evaluateTeamAuctionEligibilityWarning,
+  evaluateTournamentRoomEligibility,
+  isTournamentEligibleConfig,
+  createTournamentState,
   compactRoomStateForWire,
   compactTeamRostersForWire,
   toWirePlayerRef,
@@ -28,6 +32,7 @@ import {
   deserializeDocumentToRoomState,
   serializeRoomStateToDocument,
 } from '../db/roomsRepository.js';
+import { TournamentMatchRunner } from './TournamentMatchRunner.js';
 
 export interface RoomConnection {
   userId: string;
@@ -46,6 +51,9 @@ export interface RoomLifecycleOptions {
   setVotingResolveDelayMs?: number;
   revealDelayMs?: number;
   idleExpiryMs?: number;
+  xiPrepSeconds?: number;
+  matchTurnSeconds?: number;
+  nextBatterSeconds?: number;
 }
 
 const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
@@ -58,6 +66,9 @@ const DEFAULT_OPTIONS: Required<RoomLifecycleOptions> = {
   setVotingResolveDelayMs: 2_500,
   revealDelayMs: 500,
   idleExpiryMs: 20 * 60 * 1000,
+  xiPrepSeconds: 60,
+  matchTurnSeconds: 15,
+  nextBatterSeconds: 10,
 };
 
 function syncParticipantRole(p: Participant): Participant {
@@ -144,6 +155,7 @@ export class MemoryRoom {
   private isDisposed = false;
   private persistence: RoomPersistenceQueue | null = null;
   private eventSeq = 0;
+  private tournamentRunner: TournamentMatchRunner;
 
   constructor(
     roomId: string,
@@ -187,6 +199,27 @@ export class MemoryRoom {
       lastTimerConfigUpdatedAt: null,
       soldLog: [],
     };
+
+    this.tournamentRunner = new TournamentMatchRunner(
+      {
+        getState: () => this.state,
+        isDisposed: () => this.isDisposed,
+        isUserConnected: (uid) => this.connections.has(uid) && Boolean(this.state.participants[uid]?.connected),
+        broadcast: (msg) => this.broadcast(msg),
+        sendToUser: (uid, msg) => this.sendToUser(uid, msg),
+        persistImmediate: (reason) => this.persistImmediate(reason),
+        scheduleDebouncedPersist: (reason) => this.scheduleDebouncedPersist(reason),
+        onTournamentCompleted: () => {
+          this.finishedAt = new Date();
+          this.persistImmediate('room_finished');
+        },
+      },
+      {
+        xiPrepSeconds: this.options.xiPrepSeconds,
+        matchTurnSeconds: this.options.matchTurnSeconds,
+        nextBatterSeconds: this.options.nextBatterSeconds,
+      }
+    );
   }
 
   public setPersistence(persistence: RoomPersistenceQueue | null) {
@@ -201,6 +234,8 @@ export class MemoryRoom {
       this.state.phase === 'AUCTION' && this.auctionLots.length > 0
         ? this.auctionLots.slice(this.state.currentLotIndex).map((p) => p.id)
         : null;
+    const activeMatchSims =
+      this.state.phase === 'TOURNAMENT' ? this.tournamentRunner.toPersistenceMap() : null;
 
     return serializeRoomStateToDocument({
       state: this.state,
@@ -209,6 +244,7 @@ export class MemoryRoom {
       createdAt: this.createdAt,
       finishedAt: this.finishedAt,
       remainingLotIds,
+      activeMatchSims,
     });
   }
 
@@ -252,7 +288,10 @@ export class MemoryRoom {
     room.lastActivityAt = Date.now();
     room.state = deserializeDocumentToRoomState(doc);
 
-    if (room.state.phase === 'AUCTION') {
+    if (room.state.phase === 'TOURNAMENT') {
+      const updatedMs = doc.updatedAt instanceof Date ? doc.updatedAt.getTime() : new Date(doc.updatedAt).getTime();
+      room.tournamentRunner.restoreFromPersistence(doc.snapshot.activeMatchSims, updatedMs);
+    } else if (room.state.phase === 'AUCTION') {
       const isFastMode = (room.state.config.maxSquadSize || 18) <= 5 || (room.state.config.startingPurseCr || 100) <= 60;
       const baseSeq = buildAuctionLotSequence(CANONICAL_PLAYERS, {
         seed: room.state.roomCode,
@@ -527,6 +566,7 @@ export class MemoryRoom {
       clearTimeout(t);
     }
     this.lobbyGraceTimers.clear();
+    this.tournamentRunner?.disposeTimers();
   }
 
   public discardRoom(reason: string, purgeFromDb = true) {
@@ -943,6 +983,179 @@ export class MemoryRoom {
         break;
       }
 
+      case 'START_TOURNAMENT': {
+        if (!this.requireHost(userId, 'start the tournament')) return;
+        if (this.state.tournament || this.state.phase === 'TOURNAMENT') {
+          this.sendToUser(userId, {
+            type: 'ERROR',
+            code: 'TOURNAMENT_ALREADY_EXISTS',
+            message: 'A tournament has already been created for this room.',
+          });
+          return;
+        }
+        if (this.state.phase !== 'COMPLETED') {
+          this.sendToUser(userId, {
+            type: 'ERROR',
+            code: 'INVALID_PHASE',
+            message: 'Complete the auction before starting a tournament.',
+          });
+          return;
+        }
+        const cfgCheck = isTournamentEligibleConfig(this.state.config);
+        if (!cfgCheck.eligible) {
+          this.sendToUser(userId, {
+            type: 'ERROR',
+            code: 'TOURNAMENT_REQUIRES_MIN_11',
+            message: cfgCheck.reason || 'Tournament mode requires min squad size >= 11.',
+          });
+          return;
+        }
+        const elig = evaluateTournamentRoomEligibility(this.state);
+        this.state.tournamentEligibility = elig;
+        if (!elig.eligible) {
+          this.sendToUser(userId, {
+            type: 'ERROR',
+            code: 'TOURNAMENT_NOT_ELIGIBLE',
+            message: elig.reasons[0] || 'Teams do not meet tournament eligibility.',
+          });
+          return;
+        }
+
+        this.finishedAt = null;
+        const tournament = createTournamentState({
+          tournamentId: `trn_${this.state.roomCode}_${Date.now().toString(36)}`,
+          teamCodes: elig.eligibleTeams,
+        });
+        this.tournamentRunner.startTournament(tournament);
+        break;
+      }
+
+      case 'SUBMIT_MATCH_XI': {
+        const participant = this.state.participants[userId];
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room first.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot submit Playing XI.' });
+          return;
+        }
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Matches are not active.' });
+          return;
+        }
+        this.tournamentRunner.handleSubmitMatchXI(userId, msg.matchId, msg.turnId, msg.playerIds);
+        break;
+      }
+
+      case 'SUBMIT_BATTING_TACTIC': {
+        const participant = this.state.participants[userId];
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room first.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot submit match tactics.' });
+          return;
+        }
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Matches are not active.' });
+          return;
+        }
+        this.tournamentRunner.handleSubmitBattingTactic(userId, msg.matchId, msg.turnId, msg.tactic, msg.nextBatterId);
+        break;
+      }
+
+      case 'SUBMIT_BOWLING_PLAN': {
+        const participant = this.state.participants[userId];
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room first.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot submit bowling plans.' });
+          return;
+        }
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Matches are not active.' });
+          return;
+        }
+        this.tournamentRunner.handleSubmitBowlingPlan(userId, msg.matchId, msg.turnId, msg.bowlerId, msg.placement);
+        break;
+      }
+
+      case 'SUBMIT_NEXT_BATTER': {
+        const participant = this.state.participants[userId];
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room first.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot select next batter.' });
+          return;
+        }
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Matches are not active.' });
+          return;
+        }
+        this.tournamentRunner.handleSubmitNextBatter(userId, msg.matchId, msg.turnId, msg.playerId);
+        break;
+      }
+
+      case 'AUTO_PLAY_MATCH': {
+        const participant = this.state.participants[userId];
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room first.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot auto-play matches.' });
+          return;
+        }
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Tournament is not active.' });
+          return;
+        }
+        this.tournamentRunner.handleAutoPlayMatch(userId, msg.matchId);
+        break;
+      }
+
+      case 'PAUSE_TOURNAMENT': {
+        if (!this.requireHost(userId, 'pause the tournament')) return;
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Tournament is not active.' });
+          return;
+        }
+        if (this.state.isPaused) return;
+        this.state.isPaused = true;
+        this.state.restoredPauseNotice = false;
+        const pausedRemainingByMatch = this.tournamentRunner.pause();
+        this.persistImmediate('tournament_paused');
+        this.broadcast({
+          type: 'TOURNAMENT_PAUSED',
+          pausedRemainingByMatch,
+        });
+        break;
+      }
+
+      case 'RESUME_TOURNAMENT': {
+        if (!this.requireHost(userId, 'resume the tournament')) return;
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Tournament is not active.' });
+          return;
+        }
+        if (!this.state.isPaused) return;
+        this.state.isPaused = false;
+        this.state.restoredPauseNotice = false;
+        const turnDeadlinesByMatch = this.tournamentRunner.resume();
+        this.persistImmediate('tournament_resumed');
+        this.broadcast({
+          type: 'TOURNAMENT_RESUMED',
+          turnDeadlinesByMatch,
+        });
+        break;
+      }
+
       case 'HEARTBEAT': {
         this.sendToUser(userId, {
           type: 'HEARTBEAT_ACK',
@@ -1013,6 +1226,11 @@ export class MemoryRoom {
     this.state.upcomingSets = undefined;
     this.state.remainingSetCounts = undefined;
     this.state.teamRatings = undefined;
+    this.state.teamWarnings = undefined;
+    this.state.tournamentEligibility = undefined;
+    this.state.tournament = undefined;
+    this.state.activeMatches = undefined;
+    this.tournamentRunner.reset();
     this.state.soldLog = [];
     this.state.teamRosters = createInitialRosters(this.state.config.startingPurseCr);
 
@@ -1045,12 +1263,15 @@ export class MemoryRoom {
 
     const teamRatings = evaluateRoomTeamRatings(this.state);
     this.state.teamRatings = teamRatings;
+    const tournamentEligibility = evaluateTournamentRoomEligibility(this.state);
+    this.state.tournamentEligibility = tournamentEligibility;
 
     const summary = {
       totalPlayersSold: this.state.soldLog.filter((s) => s.status === 'SOLD').length,
       teamRosters: compactTeamRostersForWire(this.state.teamRosters),
       participants: this.state.participants,
       teamRatings,
+      tournamentEligibility,
     };
 
     this.persistImmediate('room_finished');
@@ -1490,6 +1711,32 @@ export class MemoryRoom {
         priceLakhs: lot.highestBidLakhs,
         purseRemainingLakhs: roster.purseRemainingLakhs,
       });
+
+      if (isTournamentEligibleConfig(this.state.config).eligible) {
+        const teamCode = lot.highestBidderTeam;
+        const warn = evaluateTeamAuctionEligibilityWarning(
+          roster.players.map((entry) => entry.player),
+          this.state.config
+        );
+        const prevWarn = this.state.teamWarnings?.[teamCode];
+        const changed =
+          (warn.messages.length > 0 &&
+            (prevWarn?.blocked !== warn.blocked ||
+              prevWarn?.messages.join('|') !== warn.messages.join('|'))) ||
+          (warn.messages.length === 0 && Boolean(prevWarn && prevWarn.messages.length > 0));
+        if (changed) {
+          this.state.teamWarnings = {
+            ...(this.state.teamWarnings || {}),
+            [teamCode]: warn,
+          };
+          this.broadcast({
+            type: 'TEAM_XI_WARNING',
+            teamCode,
+            blocked: warn.blocked,
+            messages: warn.messages,
+          });
+        }
+      }
     } else {
       lot.status = 'UNSOLD';
       this.state.soldLog.push({
@@ -1923,7 +2170,14 @@ export class RoomManager {
 
   public findOngoingRoomForUser(userId: string): MemoryRoom | undefined {
     for (const room of this.roomsByCode.values()) {
-      if (room.state.phase === 'LOBBY' || room.state.phase === 'AUCTION') {
+      const isOngoing =
+        room.state.phase === 'LOBBY' ||
+        room.state.phase === 'AUCTION' ||
+        room.state.phase === 'TOURNAMENT' ||
+        (room.state.phase === 'COMPLETED' &&
+          Boolean(room.state.tournamentEligibility?.eligible) &&
+          !room.state.tournament);
+      if (isOngoing) {
         const participant = room.state.participants[userId];
         if (participant && participant.role !== 'SPECTATOR') {
           return room;

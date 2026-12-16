@@ -476,7 +476,11 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
     case 'TOURNAMENT_MATCH_COMPLETED': {
       if (!prev) return prev;
       const updatedMap = new Map(msg.updatedFixtures.map((f) => [f.matchId, f]));
-      const existingMatch = prev.activeMatches?.[msg.matchId];
+      let nextActiveMatches = prev.activeMatches;
+      if (prev.activeMatches && prev.activeMatches[msg.matchId]) {
+        nextActiveMatches = { ...prev.activeMatches };
+        delete nextActiveMatches[msg.matchId];
+      }
 
       return {
         ...prev,
@@ -492,23 +496,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
               },
             }
           : {}),
-        ...(existingMatch
-          ? {
-              activeMatches: {
-                ...prev.activeMatches,
-                [msg.matchId]: {
-                  ...existingMatch,
-                  turnState: 'COMPLETED',
-                  phase: 'COMPLETED',
-                  turnEndsAt: null,
-                  xiPrepEndsAt: null,
-                  battingLocked: false,
-                  bowlingLocked: false,
-                  result: msg.result,
-                },
-              },
-            }
-          : {}),
+        ...(nextActiveMatches ? { activeMatches: nextActiveMatches } : {}),
       };
     }
 
