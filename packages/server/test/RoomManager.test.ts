@@ -982,4 +982,55 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
     assert.equal(room.state.currentLot!.highestBidderTeam, 'CSK');
   });
+
+  test('removes 1-second timer broadcasts and cancels/resets exact expiry timeout on bid, pause, reset, and end', async () => {
+    const room = manager.createRoom(
+      'u1',
+      'XI-TMR1',
+      { startingPurseCr: 100, bidTimerSeconds: 5, minSquadSize: 18, maxSquadSize: 25, maxOverseas: 8 },
+      { revealDelayMs: 0, celebrationDelayMs: 0 }
+    );
+    const c1 = connectUser(room, 'u1', 'User1');
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    c1.messages.length = 0;
+
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    const base = room.state.currentLot!.player.auction.basePriceLakhs;
+
+    // Wait 1200ms with bidTimerSeconds=5 -> should emit ZERO 1s BID_UPDATE timer ticks!
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(c1.messages.filter((m) => m.type === 'BID_UPDATE').length, 0);
+    assert.equal(room.state.currentLot!.lotNumber, 1);
+
+    // Pause -> set short remaining resume window (1000ms floor) -> bid at 400ms cancels 1s expiry and resets to 5s!
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PAUSE_AUCTION' });
+    room.state.pausedRemainingMs = 1000;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESUME_AUCTION' });
+
+    await new Promise((r) => setTimeout(r, 300));
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PLACE_BID', amountLakhs: base, lotNumber: 1 });
+
+    // Wait past the old 1000ms resume deadline -> bid reset kept Lot 1 alive in BIDDING!
+    await new Promise((r) => setTimeout(r, 850));
+    assert.equal(room.state.currentLot!.lotNumber, 1);
+    assert.equal(room.state.currentLot!.status, 'BIDDING');
+
+    // Pause cancels active timeout -> Lot 1 does not finalize
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'PAUSE_AUCTION' });
+    assert.equal(room.state.isPaused, true);
+
+    // Resume with 1s remaining and let exact timeout fire -> Lot 1 auto-finalizes SOLD!
+    room.state.pausedRemainingMs = 1000;
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESUME_AUCTION' });
+    await new Promise((r) => setTimeout(r, 1150));
+    assert.equal(room.state.soldLog.length, 1);
+    assert.equal(room.state.soldLog[0].status, 'SOLD');
+
+    // Reset and End cancel any active timers cleanly
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'RESET_AUCTION' });
+    assert.equal(room.state.phase, 'LOBBY');
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'START_AUCTION' });
+    room.handleMessage(makeSender('u1', 'User1'), { type: 'END_AUCTION' });
+    assert.equal(room.state.phase, 'COMPLETED');
+  });
 });

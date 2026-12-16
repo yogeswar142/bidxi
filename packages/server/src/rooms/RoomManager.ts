@@ -120,9 +120,9 @@ export class MemoryRoom {
   public finishedAt: Date | null = null;
 
   private connections: Map<string, RoomConnection> = new Map();
-  private timerInterval: ReturnType<typeof setInterval> | null = null;
+  private lotExpiryTimeout: ReturnType<typeof setTimeout> | null = null;
   private lotTransitionTimeout: ReturnType<typeof setTimeout> | null = null;
-  private setVotingTimerInterval: ReturnType<typeof setInterval> | null = null;
+  private setVotingExpiryTimeout: ReturnType<typeof setTimeout> | null = null;
   private setVotingResolveTimeout: ReturnType<typeof setTimeout> | null = null;
   private lobbyGraceTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private hostMigrationGraceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -486,19 +486,27 @@ export class MemoryRoom {
     });
   }
 
-  private clearAllTimers() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
+  private clearLotExpiryTimer() {
+    if (this.lotExpiryTimeout) {
+      clearTimeout(this.lotExpiryTimeout);
+      this.lotExpiryTimeout = null;
     }
+  }
+
+  private clearSetVotingTimer() {
+    if (this.setVotingExpiryTimeout) {
+      clearTimeout(this.setVotingExpiryTimeout);
+      this.setVotingExpiryTimeout = null;
+    }
+  }
+
+  private clearAllTimers() {
+    this.clearLotExpiryTimer();
     if (this.lotTransitionTimeout) {
       clearTimeout(this.lotTransitionTimeout);
       this.lotTransitionTimeout = null;
     }
-    if (this.setVotingTimerInterval) {
-      clearInterval(this.setVotingTimerInterval);
-      this.setVotingTimerInterval = null;
-    }
+    this.clearSetVotingTimer();
     if (this.setVotingResolveTimeout) {
       clearTimeout(this.setVotingResolveTimeout);
       this.setVotingResolveTimeout = null;
@@ -789,10 +797,7 @@ export class MemoryRoom {
           });
           return;
         }
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         break;
       }
@@ -805,10 +810,7 @@ export class MemoryRoom {
         }
         if (this.state.isPaused) return;
 
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         const now = Date.now();
         const unrevealedMs =
           this.state.currentLot.revealAt && this.state.currentLot.revealAt > now
@@ -854,7 +856,7 @@ export class MemoryRoom {
         this.lotStartedAt = revealAt ?? now;
         this.persistImmediate('pause_resume');
         this.broadcastStateSnapshot();
-        this.startCountdown();
+        this.scheduleLotExpiry();
         break;
       }
 
@@ -865,10 +867,7 @@ export class MemoryRoom {
           return;
         }
         if (this.state.currentLot.status === 'BIDDING') {
-          if (this.timerInterval) {
-            clearInterval(this.timerInterval);
-            this.timerInterval = null;
-          }
+          this.clearLotExpiryTimer();
           this.finalizeLot(true);
         } else if (this.lotTransitionTimeout) {
           clearTimeout(this.lotTransitionTimeout);
@@ -1077,10 +1076,7 @@ export class MemoryRoom {
   }
 
   private startLot(index: number) {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
+    this.clearLotExpiryTimer();
     if (this.lotTransitionTimeout) {
       clearTimeout(this.lotTransitionTimeout);
       this.lotTransitionTimeout = null;
@@ -1166,55 +1162,48 @@ export class MemoryRoom {
       restoredPauseNotice: false,
       pausedRemainingMs: null,
     });
-    this.startCountdown();
+    this.scheduleLotExpiry();
   }
 
-  private startCountdown() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
+  private scheduleLotExpiry() {
+    this.clearLotExpiryTimer();
+    if (
+      this.isDisposed ||
+      this.state.phase !== 'AUCTION' ||
+      this.state.isPaused ||
+      !this.state.currentLot ||
+      this.state.currentLot.status !== 'BIDDING'
+    ) {
+      return;
     }
 
-    this.timerInterval = setInterval(() => {
-      if (this.state.phase !== 'AUCTION' || this.state.isPaused || !this.state.currentLot || this.state.currentLot.status !== 'BIDDING') {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+    const expectedLotNumber = this.state.currentLot.lotNumber;
+    const lotEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
+    const delayMs = Math.max(0, lotEndsAt - Date.now());
+
+    this.lotExpiryTimeout = setTimeout(() => {
+      this.lotExpiryTimeout = null;
+      if (
+        this.isDisposed ||
+        this.state.phase !== 'AUCTION' ||
+        this.state.isPaused ||
+        !this.state.currentLot ||
+        this.state.currentLot.status !== 'BIDDING' ||
+        this.state.currentLot.lotNumber !== expectedLotNumber
+      ) {
         return;
       }
 
-      const now = Date.now();
-      if (this.state.currentLot.revealAt && now < this.state.currentLot.revealAt) {
+      const activeEndsAt = this.state.currentLot.lotEndsAt ?? Date.now();
+      const remainingMs = activeEndsAt - Date.now();
+      if (remainingMs > 0) {
+        this.scheduleLotExpiry();
         return;
       }
 
-      const lotEndsAt = this.state.currentLot.lotEndsAt ?? now;
-      const remainingMs = lotEndsAt - now;
-      const nextRemainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
-
-      if (remainingMs <= 0 || nextRemainingSec <= 0) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
-        this.state.currentLot.timerRemaining = 0;
-        this.finalizeLot();
-      } else if (nextRemainingSec !== this.state.currentLot.timerRemaining) {
-        this.state.currentLot.timerRemaining = nextRemainingSec;
-        this.broadcast({
-          type: 'BID_UPDATE',
-          lotNumber: this.state.currentLot.lotNumber,
-          totalLots: this.auctionLots.length,
-          highestBidLakhs: this.state.currentLot.highestBidLakhs,
-          highestBidderId: this.state.currentLot.highestBidderId || '',
-          highestBidderTeam: this.state.currentLot.highestBidderTeam,
-          highestBidderName: this.state.currentLot.highestBidderName,
-          timerRemaining: nextRemainingSec,
-          lotEndsAt: this.state.currentLot.lotEndsAt,
-          skipVotes: this.state.currentLot.skipVotes,
-        });
-      }
-    }, 250);
+      this.state.currentLot.timerRemaining = 0;
+      this.finalizeLot();
+    }, delayMs);
   }
 
   private getActiveSkipVoterPool(): Participant[] {
@@ -1253,10 +1242,7 @@ export class MemoryRoom {
     if (this.state.currentLot.highestBidderId === userId) {
       const others = pool.filter((p) => p.userId !== userId);
       if (others.length === 0) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         return;
       }
@@ -1277,10 +1263,7 @@ export class MemoryRoom {
     if (!this.state.currentLot.highestBidderId) {
       const allSkipped = pool.length > 0 && pool.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
       if (allSkipped) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         return;
       }
@@ -1288,10 +1271,7 @@ export class MemoryRoom {
       const others = pool.filter((p) => p.userId !== this.state.currentLot!.highestBidderId);
       const allOthersSkipped = others.length === 0 || others.every((p) => this.state.currentLot!.skipVotes!.includes(p.userId));
       if (allOthersSkipped) {
-        if (this.timerInterval) {
-          clearInterval(this.timerInterval);
-          this.timerInterval = null;
-        }
+        this.clearLotExpiryTimer();
         this.finalizeLot(true);
         return;
       }
@@ -1446,6 +1426,7 @@ export class MemoryRoom {
       : Math.max(12, this.state.config.bidTimerSeconds);
     lot.timerRemaining = resetSeconds;
     lot.lotEndsAt = Date.now() + resetSeconds * 1000;
+    this.scheduleLotExpiry();
 
     // Schedule debounced snapshot (never blocks or awaits during bid handling)
     this.scheduleDebouncedPersist('live_snapshot');
@@ -1468,6 +1449,7 @@ export class MemoryRoom {
 
     const lot = this.state.currentLot;
     if (lot.status !== 'BIDDING') return;
+    this.clearLotExpiryTimer();
     lot.lotEndsAt = null;
     lot.revealAt = null;
     this.pausedRevealRemainingMs = null;
@@ -1588,19 +1570,14 @@ export class MemoryRoom {
 
   private startSetVoting(currentSetFinished: string, eligibleSets: string[], nextLotIndex: number) {
     if (this.state.phase !== 'AUCTION') return;
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
-    if (this.setVotingTimerInterval) {
-      clearInterval(this.setVotingTimerInterval);
-      this.setVotingTimerInterval = null;
-    }
+    this.clearLotExpiryTimer();
+    this.clearSetVotingTimer();
 
+    const votingEndsAt = Date.now() + this.options.setVotingDurationSec * 1000;
     this.state.setVotingState = {
       currentSetFinished,
       timerRemaining: this.options.setVotingDurationSec,
-      votingEndsAt: Date.now() + this.options.setVotingDurationSec * 1000,
+      votingEndsAt,
       eligibleSets,
       votes: {},
       winningSet: null,
@@ -1613,30 +1590,15 @@ export class MemoryRoom {
       setVotingState: this.state.setVotingState,
     });
 
-    this.setVotingTimerInterval = setInterval(() => {
-      if (this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
-        if (this.setVotingTimerInterval) {
-          clearInterval(this.setVotingTimerInterval);
-          this.setVotingTimerInterval = null;
-        }
+    const delayMs = Math.max(0, votingEndsAt - Date.now());
+    this.setVotingExpiryTimeout = setTimeout(() => {
+      this.setVotingExpiryTimeout = null;
+      if (this.isDisposed || this.state.phase !== 'AUCTION' || !this.state.setVotingState || this.state.setVotingState.status !== 'VOTING') {
         return;
       }
-
-      this.state.setVotingState.timerRemaining -= 1;
-
-      if (this.state.setVotingState.timerRemaining <= 0) {
-        if (this.setVotingTimerInterval) {
-          clearInterval(this.setVotingTimerInterval);
-          this.setVotingTimerInterval = null;
-        }
-        this.resolveSetVoting(nextLotIndex);
-      } else {
-        this.broadcast({
-          type: 'SET_VOTING_STATE',
-          setVotingState: this.state.setVotingState,
-        });
-      }
-    }, 1000);
+      this.state.setVotingState.timerRemaining = 0;
+      this.resolveSetVoting(nextLotIndex);
+    }, delayMs);
   }
 
   private handleVoteNextSet(userId: string, setCode: string) {
@@ -1679,10 +1641,7 @@ export class MemoryRoom {
 
     const pool = this.getActiveSkipVoterPool();
     if (pool.length > 0 && pool.every((p) => this.state.setVotingState!.votes[p.userId])) {
-      if (this.setVotingTimerInterval) {
-        clearInterval(this.setVotingTimerInterval);
-        this.setVotingTimerInterval = null;
-      }
+      this.clearSetVotingTimer();
       this.resolveSetVoting(this.state.currentLotIndex + 1);
     }
   }
