@@ -247,7 +247,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       { type: 'FORCE_SKIP_LOT' },
       { type: 'ADVANCE_LOT' },
       { type: 'RESET_AUCTION' },
-      { type: 'SELECT_NEXT_SET', setCode: 'BAT1' },
+      { type: 'SELECT_NEXT_SET', setCode: 'BAT' },
       { type: 'UPDATE_CONFIG', config: { bidTimerSeconds: 20 } },
       { type: 'END_AUCTION' },
     ];
@@ -287,7 +287,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     room.handleMessage(makeSender('host-1'), { type: 'START_AUCTION' });
     assert.equal(room.state.phase, 'AUCTION');
 
-    for (const msg of [{ type: 'VOTE_SKIP' }, { type: 'VOTE_NEXT_SET', setCode: 'BAT1' }] as ClientMessage[]) {
+    for (const msg of [{ type: 'VOTE_SKIP' }, { type: 'VOTE_NEXT_SET', setCode: 'BAT' }] as ClientMessage[]) {
       const before = outsiderConn.messages.length;
       room.handleMessage(makeSender('outsider-x'), msg);
       assert.ok(outsiderConn.messages.length > before, `Expected rejection for outsider ${msg.type}`);
@@ -322,7 +322,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       { type: 'UNCLAIM_TEAM' },
       { type: 'TOGGLE_READY' },
       { type: 'VOTE_SKIP' },
-      { type: 'VOTE_NEXT_SET', setCode: 'BAT1' },
+      { type: 'VOTE_NEXT_SET', setCode: 'BAT' },
     ];
     for (const msg of spectatorBlocked) {
       const before = specConn.messages.length;
@@ -332,7 +332,7 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     }
 
     // Participant with no team also blocked from bidding & voting
-    for (const msg of [{ type: 'VOTE_SKIP' }, { type: 'VOTE_NEXT_SET', setCode: 'BAT1' }] as ClientMessage[]) {
+    for (const msg of [{ type: 'VOTE_SKIP' }, { type: 'VOTE_NEXT_SET', setCode: 'BAT' }] as ClientMessage[]) {
       const before = noTeamParticipantConn.messages.length;
       room.handleMessage(makeSender('observer-2'), msg);
       assert.ok(noTeamParticipantConn.messages.length > before);

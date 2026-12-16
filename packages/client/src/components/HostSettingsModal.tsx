@@ -51,7 +51,7 @@ export const HostSettingsModal: React.FC<HostSettingsModalProps> = ({
   const fallbackSetCounts: Record<string, number> = {};
   if (!authoritativeRemainingCounts && auctionLots.length > 0) {
     for (const p of auctionLots.slice(currentLotIndex + 1)) {
-      const code = p.auctionSet || 'ACCEL';
+      const code = p.auctionSet || 'UBOWL';
       fallbackSetCounts[code] = (fallbackSetCounts[code] || 0) + 1;
     }
   }

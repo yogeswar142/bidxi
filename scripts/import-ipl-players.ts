@@ -547,7 +547,7 @@ export function transformRow(row: RawPlayerRow, index: number) {
     role,
     subRole,
     cappedStatus,
-    auctionSet: 'ACCEL',
+    auctionSet: 'UBOWL',
     captaincyExperience: captaincyExp,
     iplTeams: team ? [team] : [],
     stats: {
@@ -621,7 +621,7 @@ export function transformRow(row: RawPlayerRow, index: number) {
       bowlingRating: ratings.bowlingRating,
       fieldingRating: ratings.fieldingRating,
       ratingMethod: 'DETERMINISTIC_STATISTICAL_V1' as const,
-      auctionSet: 'ACCEL',
+      auctionSet: 'UBOWL',
       cappedStatus,
       subRole,
     },
@@ -660,72 +660,35 @@ export function assignAuctionSets(players: any[]): any[] {
   }
 
   const setAssignments: Record<string, any[]> = {
-    M1: [], M2: [],
-    BAT1: [], AR1: [], WK1: [], FAST1: [], SPIN1: [],
-    BAT2: [], AR2: [], WK2: [], FAST2: [], SPIN2: [],
-    UBAT1: [], UAR1: [], UWK1: [], UFAST1: [], USPIN1: [],
-    UBAT2: [], UAR2: [], UFAST2: [],
-    ACCEL: [],
+    M: [],
+    BAT: [],
+    AR: [],
+    WK: [],
+    BOWL: [],
+    UBAT: [],
+    UAR: [],
+    UWK: [],
+    UBOWL: [],
   };
 
-  // 1. Pick Marquee 1 & 2 (16 players total across Capped roles)
-  const mBats = pool.CAPPED.BAT.splice(0, 4);
-  if (mBats[0]) setAssignments.M1.push(mBats[0]);
-  if (mBats[1]) setAssignments.M2.push(mBats[1]);
-  if (mBats[2]) setAssignments.M1.push(mBats[2]);
-  if (mBats[3]) setAssignments.M2.push(mBats[3]);
+  // 1. Pick Marquee (16 premier capped players across all core disciplines)
+  setAssignments.M.push(...pool.CAPPED.BAT.splice(0, 4));
+  setAssignments.M.push(...pool.CAPPED.AR.splice(0, 4));
+  setAssignments.M.push(...pool.CAPPED.WK.splice(0, 4));
+  setAssignments.M.push(...pool.CAPPED.FAST.splice(0, 2));
+  setAssignments.M.push(...pool.CAPPED.SPIN.splice(0, 2));
 
-  const mARs = pool.CAPPED.AR.splice(0, 4);
-  if (mARs[0]) setAssignments.M1.push(mARs[0]);
-  if (mARs[1]) setAssignments.M2.push(mARs[1]);
-  if (mARs[2]) setAssignments.M1.push(mARs[2]);
-  if (mARs[3]) setAssignments.M2.push(mARs[3]);
+  // 2. Consolidated Capped Role Sets (including all former Tier 2 & Accelerated capped players)
+  setAssignments.BAT.push(...pool.CAPPED.BAT.splice(0));
+  setAssignments.AR.push(...pool.CAPPED.AR.splice(0));
+  setAssignments.WK.push(...pool.CAPPED.WK.splice(0));
+  setAssignments.BOWL.push(...pool.CAPPED.FAST.splice(0), ...pool.CAPPED.SPIN.splice(0));
 
-  const mWKs = pool.CAPPED.WK.splice(0, 4);
-  if (mWKs[0]) setAssignments.M1.push(mWKs[0]);
-  if (mWKs[1]) setAssignments.M2.push(mWKs[1]);
-  if (mWKs[2]) setAssignments.M1.push(mWKs[2]);
-  if (mWKs[3]) setAssignments.M2.push(mWKs[3]);
-
-  const mFast = pool.CAPPED.FAST.splice(0, 2);
-  const mSpin = pool.CAPPED.SPIN.splice(0, 2);
-  if (mFast[0]) setAssignments.M1.push(mFast[0]);
-  if (mSpin[0]) setAssignments.M1.push(mSpin[0]);
-  if (mFast[1]) setAssignments.M2.push(mFast[1]);
-  if (mSpin[1]) setAssignments.M2.push(mSpin[1]);
-
-  // 2. Capped Tier 1 Sets
-  setAssignments.BAT1.push(...pool.CAPPED.BAT.splice(0, 8));
-  setAssignments.AR1.push(...pool.CAPPED.AR.splice(0, 8));
-  setAssignments.WK1.push(...pool.CAPPED.WK.splice(0, 4));
-  setAssignments.FAST1.push(...pool.CAPPED.FAST.splice(0, 8));
-  setAssignments.SPIN1.push(...pool.CAPPED.SPIN.splice(0, 3));
-
-  // 3. Capped Tier 2 Sets
-  setAssignments.BAT2.push(...pool.CAPPED.BAT.splice(0, 8));
-  setAssignments.AR2.push(...pool.CAPPED.AR.splice(0, 8));
-  setAssignments.WK2.push(...pool.CAPPED.WK.splice(0, 4));
-  setAssignments.FAST2.push(...pool.CAPPED.FAST.splice(0, 8));
-  setAssignments.SPIN2.push(...pool.CAPPED.SPIN.splice(0, 3));
-
-  // 4. Uncapped Tier 1 Sets
-  setAssignments.UBAT1.push(...pool.UNCAPPED.BAT.splice(0, 8));
-  setAssignments.UAR1.push(...pool.UNCAPPED.AR.splice(0, 8));
-  setAssignments.UWK1.push(...pool.UNCAPPED.WK.splice(0, 4));
-  setAssignments.UFAST1.push(...pool.UNCAPPED.FAST.splice(0, 8));
-  setAssignments.USPIN1.push(...pool.UNCAPPED.SPIN.splice(0, 4));
-
-  // 5. Uncapped Tier 2 Sets
-  setAssignments.UBAT2.push(...pool.UNCAPPED.BAT.splice(0, 8));
-  setAssignments.UAR2.push(...pool.UNCAPPED.AR.splice(0, 8));
-  setAssignments.UFAST2.push(...pool.UNCAPPED.FAST.splice(0, 8));
-
-  // 6. Remaining players go to Accelerated Auction (ACCEL)
-  for (const status of ['CAPPED', 'UNCAPPED']) {
-    for (const sub of ['BAT', 'WK', 'AR', 'FAST', 'SPIN']) {
-      setAssignments.ACCEL.push(...pool[status][sub]);
-    }
-  }
+  // 3. Consolidated Uncapped Role Sets (including all former Tier 2 & Accelerated uncapped players)
+  setAssignments.UBAT.push(...pool.UNCAPPED.BAT.splice(0));
+  setAssignments.UAR.push(...pool.UNCAPPED.AR.splice(0));
+  setAssignments.UWK.push(...pool.UNCAPPED.WK.splice(0));
+  setAssignments.UBOWL.push(...pool.UNCAPPED.FAST.splice(0), ...pool.UNCAPPED.SPIN.splice(0));
 
   // Stamp each player with their assigned set
   for (const [setCode, setPlayers] of Object.entries(setAssignments)) {

@@ -467,3 +467,26 @@ Players want a permanent record of their auction draft results in their Discord 
 **Date:** 2026-11-22
 
 ---
+
+## ADR-024: Consolidated 9-Set Auction Structure (Single Set per Role & Tier)
+
+**Decision:**
+Consolidate the 21 fragmented IPL auction sets (`M1`/`M2`, `BAT1`/`BAT2`, `FAST1`/`FAST2`, `SPIN1`/`SPIN2`, `ACCEL`, etc.) into **9 unified sets** with one set per discipline/tier and zero separate `ACCEL` overflow:
+- `M` (`Marquee`): 16 premier capped superstars across all roles (4 BAT, 4 AR, 4 WK, 2 FAST, 2 SPIN)
+- `BAT` (`Capped Batters`): 31 players
+- `AR` (`Capped All-Rounders`): 40 players
+- `WK` (`Capped Wicketkeepers`): 8 players
+- `BOWL` (`Capped Bowlers`): 35 players (merged Pace + Spin)
+- `UBAT` (`Uncapped Batters`): 15 players
+- `UAR` (`Uncapped All-Rounders`): 15 players
+- `UWK` (`Uncapped Wicketkeepers`): 3 players
+- `UBOWL` (`Uncapped Bowlers`): 19 players (merged Uncapped Pace + Spin)
+
+**Context:**
+Splitting roles into Tier 1 / Tier 2 (`1`/`2`), separating `FAST` and `SPIN`, and routing 53 remaining players to `ACCEL` created too many small sets (2–8 players) and an oversized accelerated dump. Consolidating into single sets per role/tier and distributing all `ACCEL` players into their respective sets improves set pacing, inter-set voting clarity, and host queue selection.
+
+**Status:** APPROVED BY USER & IMPLEMENTED.
+
+**Date:** 2026-12-16
+
+---

@@ -8,7 +8,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -64,7 +64,7 @@
       "bowlingRating": 30,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -87,7 +87,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -155,7 +155,7 @@
       "bowlingRating": 58,
       "fieldingRating": 76,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -177,7 +177,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -233,7 +233,7 @@
       "bowlingRating": 30,
       "fieldingRating": 78,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -256,7 +256,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -312,7 +312,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -335,7 +335,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -403,7 +403,7 @@
       "bowlingRating": 72,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -426,7 +426,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 15,
     "iplTeams": [
       "CSK"
@@ -482,7 +482,7 @@
       "bowlingRating": 30,
       "fieldingRating": 94,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -506,7 +506,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 1,
     "iplTeams": [
       "CSK"
@@ -574,7 +574,7 @@
       "bowlingRating": 76,
       "fieldingRating": 83,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -597,7 +597,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -665,7 +665,7 @@
       "bowlingRating": 72,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -687,7 +687,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UWK1",
+    "auctionSet": "UWK",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -728,7 +728,7 @@
       "bowlingRating": 30,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UWK1",
+      "auctionSet": "UWK",
       "cappedStatus": "UNCAPPED",
       "subRole": "WK"
     },
@@ -747,7 +747,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -815,7 +815,7 @@
       "bowlingRating": 83,
       "fieldingRating": 82,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -839,7 +839,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -907,7 +907,7 @@
       "bowlingRating": 84,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -930,7 +930,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -998,7 +998,7 @@
       "bowlingRating": 70,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -1017,7 +1017,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "SPIN2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -1085,7 +1085,7 @@
       "bowlingRating": 73,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "SPIN2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -1108,7 +1108,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -1149,7 +1149,7 @@
       "bowlingRating": 48,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -1168,7 +1168,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -1209,7 +1209,7 @@
       "bowlingRating": 59,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -1228,7 +1228,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "USPIN1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -1269,7 +1269,7 @@
       "bowlingRating": 52,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "USPIN1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "SPIN"
     },
@@ -1288,7 +1288,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -1356,7 +1356,7 @@
       "bowlingRating": 81,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -1379,7 +1379,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "CSK"
@@ -1420,7 +1420,7 @@
       "bowlingRating": 52,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -1439,7 +1439,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 6,
     "iplTeams": [
       "DC"
@@ -1495,7 +1495,7 @@
       "bowlingRating": 30,
       "fieldingRating": 85,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -1519,7 +1519,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK1",
+    "auctionSet": "WK",
     "captaincyExperience": 2,
     "iplTeams": [
       "DC"
@@ -1575,7 +1575,7 @@
       "bowlingRating": 30,
       "fieldingRating": 84,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK1",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -1598,7 +1598,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -1654,7 +1654,7 @@
       "bowlingRating": 30,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -1676,7 +1676,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -1744,7 +1744,7 @@
       "bowlingRating": 75,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -1766,7 +1766,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -1822,7 +1822,7 @@
       "bowlingRating": 30,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -1841,7 +1841,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -1909,7 +1909,7 @@
       "bowlingRating": 74,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -1932,7 +1932,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -1973,7 +1973,7 @@
       "bowlingRating": 53,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -1992,7 +1992,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2060,7 +2060,7 @@
       "bowlingRating": 69,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -2082,7 +2082,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2123,7 +2123,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -2142,7 +2142,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2210,7 +2210,7 @@
       "bowlingRating": 89,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -2233,7 +2233,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2289,7 +2289,7 @@
       "bowlingRating": 30,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -2308,7 +2308,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UWK1",
+    "auctionSet": "UWK",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2349,7 +2349,7 @@
       "bowlingRating": 30,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UWK1",
+      "auctionSet": "UWK",
       "cappedStatus": "UNCAPPED",
       "subRole": "WK"
     },
@@ -2368,7 +2368,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2409,7 +2409,7 @@
       "bowlingRating": 38,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -2428,7 +2428,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2496,7 +2496,7 @@
       "bowlingRating": 82,
       "fieldingRating": 72,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -2519,7 +2519,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2587,7 +2587,7 @@
       "bowlingRating": 84,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -2610,7 +2610,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2678,7 +2678,7 @@
       "bowlingRating": 70,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -2700,7 +2700,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "DC"
@@ -2768,7 +2768,7 @@
       "bowlingRating": 58,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -2787,7 +2787,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 1,
     "iplTeams": [
       "GT"
@@ -2855,7 +2855,7 @@
       "bowlingRating": 71,
       "fieldingRating": 78,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -2879,7 +2879,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -2935,7 +2935,7 @@
       "bowlingRating": 30,
       "fieldingRating": 74,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -2959,7 +2959,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 1,
     "iplTeams": [
       "GT"
@@ -3015,7 +3015,7 @@
       "bowlingRating": 30,
       "fieldingRating": 80,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -3039,7 +3039,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK2",
+    "auctionSet": "WK",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3080,7 +3080,7 @@
       "bowlingRating": 30,
       "fieldingRating": 82,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK2",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -3102,7 +3102,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3143,7 +3143,7 @@
       "bowlingRating": 57,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -3165,7 +3165,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK2",
+    "auctionSet": "WK",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3221,7 +3221,7 @@
       "bowlingRating": 30,
       "fieldingRating": 77,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK2",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -3240,7 +3240,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3296,7 +3296,7 @@
       "bowlingRating": 30,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -3319,7 +3319,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3360,7 +3360,7 @@
       "bowlingRating": 30,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -3379,7 +3379,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3447,7 +3447,7 @@
       "bowlingRating": 99,
       "fieldingRating": 76,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -3471,7 +3471,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3539,7 +3539,7 @@
       "bowlingRating": 46,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -3558,7 +3558,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3626,7 +3626,7 @@
       "bowlingRating": 77,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -3648,7 +3648,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3716,7 +3716,7 @@
       "bowlingRating": 72,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -3738,7 +3738,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3779,7 +3779,7 @@
       "bowlingRating": 57,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -3798,7 +3798,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3866,7 +3866,7 @@
       "bowlingRating": 67,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -3888,7 +3888,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3929,7 +3929,7 @@
       "bowlingRating": 56,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -3948,7 +3948,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "USPIN1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -3989,7 +3989,7 @@
       "bowlingRating": 60,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "USPIN1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "SPIN"
     },
@@ -4008,7 +4008,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -4049,7 +4049,7 @@
       "bowlingRating": 55,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -4068,7 +4068,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "GT"
@@ -4109,7 +4109,7 @@
       "bowlingRating": 44,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -4128,7 +4128,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 3,
     "iplTeams": [
       "KKR"
@@ -4184,7 +4184,7 @@
       "bowlingRating": 30,
       "fieldingRating": 76,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -4207,7 +4207,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4263,7 +4263,7 @@
       "bowlingRating": 30,
       "fieldingRating": 69,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -4285,7 +4285,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4353,7 +4353,7 @@
       "bowlingRating": 71,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -4377,7 +4377,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4445,7 +4445,7 @@
       "bowlingRating": 56,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -4464,7 +4464,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4520,7 +4520,7 @@
       "bowlingRating": 30,
       "fieldingRating": 72,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -4543,7 +4543,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK2",
+    "auctionSet": "WK",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4599,7 +4599,7 @@
       "bowlingRating": 30,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK2",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -4618,7 +4618,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 2,
     "iplTeams": [
       "KKR"
@@ -4674,7 +4674,7 @@
       "bowlingRating": 30,
       "fieldingRating": 77,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -4696,7 +4696,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4764,7 +4764,7 @@
       "bowlingRating": 92,
       "fieldingRating": 78,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -4788,7 +4788,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4856,7 +4856,7 @@
       "bowlingRating": 73,
       "fieldingRating": 69,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -4879,7 +4879,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -4947,7 +4947,7 @@
       "bowlingRating": 72,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -4966,7 +4966,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5022,7 +5022,7 @@
       "bowlingRating": 30,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -5041,7 +5041,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5082,7 +5082,7 @@
       "bowlingRating": 30,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -5101,7 +5101,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5142,7 +5142,7 @@
       "bowlingRating": 30,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -5161,7 +5161,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5229,7 +5229,7 @@
       "bowlingRating": 90,
       "fieldingRating": 72,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -5253,7 +5253,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5294,7 +5294,7 @@
       "bowlingRating": 34,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -5313,7 +5313,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5354,7 +5354,7 @@
       "bowlingRating": 30,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -5373,7 +5373,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5441,7 +5441,7 @@
       "bowlingRating": 63,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -5460,7 +5460,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5528,7 +5528,7 @@
       "bowlingRating": 70,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -5550,7 +5550,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5618,7 +5618,7 @@
       "bowlingRating": 75,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -5640,7 +5640,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "USPIN1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "KKR"
@@ -5681,7 +5681,7 @@
       "bowlingRating": 47,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "USPIN1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "SPIN"
     },
@@ -5700,7 +5700,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 3,
     "iplTeams": [
       "LSG"
@@ -5756,7 +5756,7 @@
       "bowlingRating": 30,
       "fieldingRating": 86,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -5780,7 +5780,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK1",
+    "auctionSet": "WK",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -5836,7 +5836,7 @@
       "bowlingRating": 30,
       "fieldingRating": 84,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK1",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -5859,7 +5859,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -5927,7 +5927,7 @@
       "bowlingRating": 51,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -5946,7 +5946,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6014,7 +6014,7 @@
       "bowlingRating": 63,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -6037,7 +6037,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6078,7 +6078,7 @@
       "bowlingRating": 56,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -6097,7 +6097,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6165,7 +6165,7 @@
       "bowlingRating": 58,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -6188,7 +6188,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6244,7 +6244,7 @@
       "bowlingRating": 30,
       "fieldingRating": 78,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -6266,7 +6266,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6322,7 +6322,7 @@
       "bowlingRating": 30,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -6344,7 +6344,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6412,7 +6412,7 @@
       "bowlingRating": 77,
       "fieldingRating": 69,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -6434,7 +6434,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6502,7 +6502,7 @@
       "bowlingRating": 63,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -6524,7 +6524,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6565,7 +6565,7 @@
       "bowlingRating": 81,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -6587,7 +6587,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6655,7 +6655,7 @@
       "bowlingRating": 70,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -6677,7 +6677,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6718,7 +6718,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -6737,7 +6737,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6778,7 +6778,7 @@
       "bowlingRating": 38,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -6797,7 +6797,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "SPIN1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6865,7 +6865,7 @@
       "bowlingRating": 75,
       "fieldingRating": 73,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "SPIN1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -6888,7 +6888,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -6929,7 +6929,7 @@
       "bowlingRating": 50,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -6948,7 +6948,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "LSG"
@@ -7016,7 +7016,7 @@
       "bowlingRating": 80,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -7039,7 +7039,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK1",
+    "auctionSet": "WK",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7095,7 +7095,7 @@
       "bowlingRating": 30,
       "fieldingRating": 78,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK1",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -7117,7 +7117,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7173,7 +7173,7 @@
       "bowlingRating": 30,
       "fieldingRating": 69,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -7196,7 +7196,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7252,7 +7252,7 @@
       "bowlingRating": 30,
       "fieldingRating": 82,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -7276,7 +7276,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 10,
     "iplTeams": [
       "MI"
@@ -7332,7 +7332,7 @@
       "bowlingRating": 30,
       "fieldingRating": 86,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -7355,7 +7355,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7423,7 +7423,7 @@
       "bowlingRating": 35,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -7445,7 +7445,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7486,7 +7486,7 @@
       "bowlingRating": 48,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -7505,7 +7505,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7573,7 +7573,7 @@
       "bowlingRating": 69,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -7592,7 +7592,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7660,7 +7660,7 @@
       "bowlingRating": 66,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -7679,7 +7679,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7720,7 +7720,7 @@
       "bowlingRating": 35,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -7739,7 +7739,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7807,7 +7807,7 @@
       "bowlingRating": 46,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -7826,7 +7826,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7894,7 +7894,7 @@
       "bowlingRating": 38,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -7913,7 +7913,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -7954,7 +7954,7 @@
       "bowlingRating": 30,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -7973,7 +7973,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "USPIN1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8014,7 +8014,7 @@
       "bowlingRating": 61,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "USPIN1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "SPIN"
     },
@@ -8033,7 +8033,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8101,7 +8101,7 @@
       "bowlingRating": 61,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -8120,7 +8120,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8161,7 +8161,7 @@
       "bowlingRating": 58,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -8180,7 +8180,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8236,7 +8236,7 @@
       "bowlingRating": 30,
       "fieldingRating": 69,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -8259,7 +8259,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8327,7 +8327,7 @@
       "bowlingRating": 94,
       "fieldingRating": 80,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -8351,7 +8351,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8419,7 +8419,7 @@
       "bowlingRating": 55,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -8438,7 +8438,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8506,7 +8506,7 @@
       "bowlingRating": 55,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -8525,7 +8525,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8566,7 +8566,7 @@
       "bowlingRating": 44,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -8585,7 +8585,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "SPIN2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "MI"
@@ -8653,7 +8653,7 @@
       "bowlingRating": 56,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "SPIN2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -8672,7 +8672,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -8728,7 +8728,7 @@
       "bowlingRating": 30,
       "fieldingRating": 82,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -8751,7 +8751,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -8819,7 +8819,7 @@
       "bowlingRating": 59,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -8842,7 +8842,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -8898,7 +8898,7 @@
       "bowlingRating": 30,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -8920,7 +8920,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK2",
+    "auctionSet": "WK",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -8976,7 +8976,7 @@
       "bowlingRating": 30,
       "fieldingRating": 76,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK2",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -8998,7 +8998,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9054,7 +9054,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -9073,7 +9073,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 1,
     "iplTeams": [
       "PK"
@@ -9114,7 +9114,7 @@
       "bowlingRating": 30,
       "fieldingRating": 72,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -9133,7 +9133,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9174,7 +9174,7 @@
       "bowlingRating": 30,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -9193,7 +9193,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "SPIN1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9261,7 +9261,7 @@
       "bowlingRating": 75,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "SPIN1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -9284,7 +9284,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9352,7 +9352,7 @@
       "bowlingRating": 56,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -9371,7 +9371,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9439,7 +9439,7 @@
       "bowlingRating": 83,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -9463,7 +9463,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9531,7 +9531,7 @@
       "bowlingRating": 56,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -9550,7 +9550,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9591,7 +9591,7 @@
       "bowlingRating": 45,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -9610,7 +9610,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9678,7 +9678,7 @@
       "bowlingRating": 80,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -9701,7 +9701,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9742,7 +9742,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -9764,7 +9764,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9805,7 +9805,7 @@
       "bowlingRating": 38,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -9824,7 +9824,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9865,7 +9865,7 @@
       "bowlingRating": 35,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -9884,7 +9884,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -9925,7 +9925,7 @@
       "bowlingRating": 30,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -9944,7 +9944,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -10012,7 +10012,7 @@
       "bowlingRating": 78,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -10034,7 +10034,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "PK"
@@ -10102,7 +10102,7 @@
       "bowlingRating": 76,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -10125,7 +10125,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 1,
     "iplTeams": [
       "RCB"
@@ -10181,7 +10181,7 @@
       "bowlingRating": 30,
       "fieldingRating": 76,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -10204,7 +10204,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 9,
     "iplTeams": [
       "RCB"
@@ -10260,7 +10260,7 @@
       "bowlingRating": 30,
       "fieldingRating": 86,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -10284,7 +10284,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10325,7 +10325,7 @@
       "bowlingRating": 30,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -10347,7 +10347,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "WK1",
+    "auctionSet": "WK",
     "captaincyExperience": 3,
     "iplTeams": [
       "RCB"
@@ -10403,7 +10403,7 @@
       "bowlingRating": 30,
       "fieldingRating": 92,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "WK1",
+      "auctionSet": "WK",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -10426,7 +10426,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 1,
     "iplTeams": [
       "RCB"
@@ -10494,7 +10494,7 @@
       "bowlingRating": 62,
       "fieldingRating": 79,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -10517,7 +10517,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10558,7 +10558,7 @@
       "bowlingRating": 49,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -10577,7 +10577,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UWK1",
+    "auctionSet": "UWK",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10618,7 +10618,7 @@
       "bowlingRating": 30,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UWK1",
+      "auctionSet": "UWK",
       "cappedStatus": "UNCAPPED",
       "subRole": "WK"
     },
@@ -10637,7 +10637,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10678,7 +10678,7 @@
       "bowlingRating": 34,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -10697,7 +10697,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10738,7 +10738,7 @@
       "bowlingRating": 30,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -10757,7 +10757,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10825,7 +10825,7 @@
       "bowlingRating": 80,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -10847,7 +10847,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -10915,7 +10915,7 @@
       "bowlingRating": 97,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -10938,7 +10938,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -11006,7 +11006,7 @@
       "bowlingRating": 61,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -11025,7 +11025,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -11093,7 +11093,7 @@
       "bowlingRating": 85,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -11117,7 +11117,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -11185,7 +11185,7 @@
       "bowlingRating": 72,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -11207,7 +11207,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RCB"
@@ -11248,7 +11248,7 @@
       "bowlingRating": 39,
       "fieldingRating": 62,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -11267,7 +11267,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11323,7 +11323,7 @@
       "bowlingRating": 30,
       "fieldingRating": 77,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -11347,7 +11347,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M1",
+    "auctionSet": "M",
     "captaincyExperience": 2,
     "iplTeams": [
       "RR"
@@ -11403,7 +11403,7 @@
       "bowlingRating": 30,
       "fieldingRating": 90,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M1",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -11426,7 +11426,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11482,7 +11482,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -11501,7 +11501,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11557,7 +11557,7 @@
       "bowlingRating": 30,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -11579,7 +11579,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT1",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11635,7 +11635,7 @@
       "bowlingRating": 30,
       "fieldingRating": 70,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT1",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -11658,7 +11658,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR2",
+    "auctionSet": "AR",
     "captaincyExperience": 2,
     "iplTeams": [
       "RR"
@@ -11726,7 +11726,7 @@
       "bowlingRating": 82,
       "fieldingRating": 83,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR2",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -11749,7 +11749,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11817,7 +11817,7 @@
       "bowlingRating": 36,
       "fieldingRating": 71,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -11836,7 +11836,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11904,7 +11904,7 @@
       "bowlingRating": 79,
       "fieldingRating": 77,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -11927,7 +11927,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -11995,7 +11995,7 @@
       "bowlingRating": 55,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -12014,7 +12014,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12082,7 +12082,7 @@
       "bowlingRating": 54,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -12101,7 +12101,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12157,7 +12157,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -12176,7 +12176,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12217,7 +12217,7 @@
       "bowlingRating": 30,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -12236,7 +12236,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12304,7 +12304,7 @@
       "bowlingRating": 78,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -12326,7 +12326,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12367,7 +12367,7 @@
       "bowlingRating": 55,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -12386,7 +12386,7 @@
     "role": "BOWLER",
     "subRole": "SPIN",
     "cappedStatus": "CAPPED",
-    "auctionSet": "SPIN1",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12454,7 +12454,7 @@
       "bowlingRating": 88,
       "fieldingRating": 82,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "SPIN1",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "SPIN"
     },
@@ -12478,7 +12478,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12546,7 +12546,7 @@
       "bowlingRating": 54,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -12565,7 +12565,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "FAST2",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12633,7 +12633,7 @@
       "bowlingRating": 80,
       "fieldingRating": 67,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "FAST2",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -12655,7 +12655,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST1",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "RR"
@@ -12696,7 +12696,7 @@
       "bowlingRating": 52,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST1",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -12715,7 +12715,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "AR1",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -12783,7 +12783,7 @@
       "bowlingRating": 43,
       "fieldingRating": 75,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "AR1",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -12805,7 +12805,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -12861,7 +12861,7 @@
       "bowlingRating": 30,
       "fieldingRating": 68,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -12883,7 +12883,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -12951,7 +12951,7 @@
       "bowlingRating": 52,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -12974,7 +12974,7 @@
     "role": "WICKET_KEEPER",
     "subRole": "WK",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13030,7 +13030,7 @@
       "bowlingRating": 30,
       "fieldingRating": 87,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "WK"
     },
@@ -13054,7 +13054,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "CAPPED",
-    "auctionSet": "BAT2",
+    "auctionSet": "BAT",
     "captaincyExperience": 2,
     "iplTeams": [
       "SRH"
@@ -13110,7 +13110,7 @@
       "bowlingRating": 30,
       "fieldingRating": 76,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "BAT2",
+      "auctionSet": "BAT",
       "cappedStatus": "CAPPED",
       "subRole": "BAT"
     },
@@ -13133,7 +13133,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13201,7 +13201,7 @@
       "bowlingRating": 66,
       "fieldingRating": 69,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -13223,7 +13223,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT1",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13264,7 +13264,7 @@
       "bowlingRating": 30,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT1",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -13287,7 +13287,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13355,7 +13355,7 @@
       "bowlingRating": 50,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -13374,7 +13374,7 @@
     "role": "BATTER",
     "subRole": "BAT",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UBAT2",
+    "auctionSet": "UBAT",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13415,7 +13415,7 @@
       "bowlingRating": 30,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UBAT2",
+      "auctionSet": "UBAT",
       "cappedStatus": "UNCAPPED",
       "subRole": "BAT"
     },
@@ -13434,7 +13434,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "M2",
+    "auctionSet": "M",
     "captaincyExperience": 1,
     "iplTeams": [
       "SRH"
@@ -13502,7 +13502,7 @@
       "bowlingRating": 88,
       "fieldingRating": 81,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "M2",
+      "auctionSet": "M",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -13526,7 +13526,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13567,7 +13567,7 @@
       "bowlingRating": 71,
       "fieldingRating": 66,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -13586,7 +13586,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13654,7 +13654,7 @@
       "bowlingRating": 49,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -13673,7 +13673,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "AR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13741,7 +13741,7 @@
       "bowlingRating": 35,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "AR",
       "cappedStatus": "CAPPED",
       "subRole": "AR"
     },
@@ -13760,7 +13760,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UFAST2",
+    "auctionSet": "UBOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13801,7 +13801,7 @@
       "bowlingRating": 42,
       "fieldingRating": 63,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UFAST2",
+      "auctionSet": "UBOWL",
       "cappedStatus": "UNCAPPED",
       "subRole": "FAST"
     },
@@ -13820,7 +13820,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR2",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13861,7 +13861,7 @@
       "bowlingRating": 34,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR2",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -13880,7 +13880,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -13948,7 +13948,7 @@
       "bowlingRating": 70,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -13970,7 +13970,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -14026,7 +14026,7 @@
       "bowlingRating": 37,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },
@@ -14045,7 +14045,7 @@
     "role": "ALL_ROUNDER",
     "subRole": "AR",
     "cappedStatus": "UNCAPPED",
-    "auctionSet": "UAR1",
+    "auctionSet": "UAR",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -14086,7 +14086,7 @@
       "bowlingRating": 56,
       "fieldingRating": 64,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "UAR1",
+      "auctionSet": "UAR",
       "cappedStatus": "UNCAPPED",
       "subRole": "AR"
     },
@@ -14105,7 +14105,7 @@
     "role": "BOWLER",
     "subRole": "FAST",
     "cappedStatus": "CAPPED",
-    "auctionSet": "ACCEL",
+    "auctionSet": "BOWL",
     "captaincyExperience": 0,
     "iplTeams": [
       "SRH"
@@ -14173,7 +14173,7 @@
       "bowlingRating": 66,
       "fieldingRating": 65,
       "ratingMethod": "DETERMINISTIC_STATISTICAL_V1",
-      "auctionSet": "ACCEL",
+      "auctionSet": "BOWL",
       "cappedStatus": "CAPPED",
       "subRole": "FAST"
     },

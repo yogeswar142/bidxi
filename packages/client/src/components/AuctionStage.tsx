@@ -448,8 +448,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   };
 
   const handleNextSoloSet = () => {
-    const currentSet = currentPlayer?.auctionSet || 'M1';
-    const nextIdx = practiceLots.findIndex((p, idx) => idx > soloIndex && (p.auctionSet || 'ACCEL') !== currentSet);
+    const currentSet = currentPlayer?.auctionSet || 'M';
+    const nextIdx = practiceLots.findIndex((p, idx) => idx > soloIndex && (p.auctionSet || 'UBOWL') !== currentSet);
     if (nextIdx !== -1) {
       setSoloIndex(nextIdx);
       setSoloBidLakhs(null);
@@ -514,7 +514,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
 
   // Set definitions and pool progress
   const currentSetDef = useMemo(() => {
-    const code = currentPlayer?.auctionSet || 'M1';
+    const code = currentPlayer?.auctionSet || 'M';
     return AUCTION_SET_MAP[code] || null;
   }, [currentPlayer?.auctionSet]);
 
@@ -527,9 +527,9 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
       };
     }
     // Practice mode calculation on practiceLots
-    const setCode = currentPlayer?.auctionSet || 'M1';
-    const playersInSet = practiceLots.filter((p: Player) => (p.auctionSet || 'ACCEL') === setCode);
-    const indexInSet = practiceLots.slice(0, soloIndex + 1).filter((p: Player) => (p.auctionSet || 'ACCEL') === setCode).length;
+    const setCode = currentPlayer?.auctionSet || 'M';
+    const playersInSet = practiceLots.filter((p: Player) => (p.auctionSet || 'UBOWL') === setCode);
+    const indexInSet = practiceLots.slice(0, soloIndex + 1).filter((p: Player) => (p.auctionSet || 'UBOWL') === setCode).length;
     return {
       lotIndexInSet: Math.max(1, indexInSet),
       totalLotsInSet: Math.max(1, playersInSet.length),
@@ -541,8 +541,8 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
       const nextCode = roomState.upcomingSets[0];
       return AUCTION_SET_MAP[nextCode] || null;
     }
-    const currentSet = currentPlayer?.auctionSet || 'M1';
-    const nextPlayer = practiceLots.slice(soloIndex + 1).find((p) => (p.auctionSet || 'ACCEL') !== currentSet);
+    const currentSet = currentPlayer?.auctionSet || 'M';
+    const nextPlayer = practiceLots.slice(soloIndex + 1).find((p) => (p.auctionSet || 'UBOWL') !== currentSet);
     if (nextPlayer?.auctionSet) {
       return AUCTION_SET_MAP[nextPlayer.auctionSet] || null;
     }
@@ -937,7 +937,14 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     if (currentSetDef?.code.startsWith('BAT') || currentSetDef?.code.startsWith('UBAT')) return <IconBat size={12} />;
     if (currentSetDef?.code.startsWith('AR') || currentSetDef?.code.startsWith('UAR')) return <IconBolt size={12} />;
     if (currentSetDef?.code.startsWith('WK') || currentSetDef?.code.startsWith('UWK')) return <IconGloves size={12} />;
-    if (currentSetDef?.code.startsWith('FAST') || currentSetDef?.code.startsWith('UFAST')) return <IconFlame size={12} />;
+    if (
+      currentSetDef?.code.startsWith('BOWL') ||
+      currentSetDef?.code.startsWith('UBOWL') ||
+      currentSetDef?.code.startsWith('FAST') ||
+      currentSetDef?.code.startsWith('UFAST')
+    ) {
+      return <IconFlame size={12} />;
+    }
     if (currentSetDef?.code.startsWith('SPIN') || currentSetDef?.code.startsWith('USPIN')) return <IconSpin size={12} />;
     return <IconStar size={12} />;
   };
@@ -1003,7 +1010,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               <div className={styles.hudSetRow}>
                 <span className={styles.setTierIcon}>{renderSetIcon()}</span>
                 <span className={styles.setNameHeading}>
-                  {currentSetDef?.name || 'Marquee Superstars'}
+                  {currentSetDef?.name || 'Marquee'}
                 </span>
                 <span className={`${styles.setLotProgressPill} tabular-nums`}>
                   {lotIndexInSet}/{totalLotsInSet}
@@ -1263,7 +1270,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                 type="button"
                 className={`${styles.cycleBtn} ${styles.cycleBtnCyan}`}
                 onClick={handleNextSoloSet}
-                title="Jump directly to next auction set (e.g. BAT1, AR1, WK1...)"
+                title="Jump directly to next auction set (e.g. BAT, AR, WK, BOWL...)"
               >
                 <IconNextSet size={13} />
                 <span>NEXT SET</span>

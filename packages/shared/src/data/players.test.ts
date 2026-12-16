@@ -164,6 +164,7 @@ describe('Player Dataset Validation Tests', () => {
   });
 
   test('IPL auction sets, subRoles, and cappedStatus are fully populated and valid', () => {
+    const { AUCTION_SET_MAP } = require('../types/auctionSets');
     const validSubRoles = new Set(['BAT', 'WK', 'AR', 'FAST', 'SPIN']);
     const validCapped = new Set(['CAPPED', 'UNCAPPED']);
 
@@ -173,13 +174,20 @@ describe('Player Dataset Validation Tests', () => {
       expect(p.auctionSet).toBeTruthy();
       expect(typeof p.auctionSet).toBe('string');
       expect(p.auction.auctionSet).toBe(p.auctionSet);
+      expect(AUCTION_SET_MAP[p.auctionSet!]).toBeDefined();
     }
 
-    // Verify Marquee sets M1 and M2 each have 8 superstar lots
-    const m1 = players.filter((p) => p.auctionSet === 'M1');
-    const m2 = players.filter((p) => p.auctionSet === 'M2');
-    expect(m1.length).toBe(8);
-    expect(m2.length).toBe(8);
+    const countBySet = (code: string) => players.filter((p) => p.auctionSet === code).length;
+    expect(countBySet('M')).toBe(16);
+    expect(countBySet('BAT')).toBe(31);
+    expect(countBySet('AR')).toBe(40);
+    expect(countBySet('WK')).toBe(8);
+    expect(countBySet('BOWL')).toBe(35);
+    expect(countBySet('UBAT')).toBe(15);
+    expect(countBySet('UAR')).toBe(15);
+    expect(countBySet('UWK')).toBe(3);
+    expect(countBySet('UBOWL')).toBe(19);
+    expect(countBySet('ACCEL')).toBe(0);
   });
 
   test('buildAuctionLotSequence sequences sets in strict canonical IPL order for standard mode', () => {
@@ -187,17 +195,13 @@ describe('Player Dataset Validation Tests', () => {
     const sequence: Player[] = buildAuctionLotSequence(players, 'test-standard-seed');
     expect(sequence.length).toBe(players.length);
 
-    // Verify first 8 lots are M1
-    for (let i = 0; i < 8; i++) {
-      expect(sequence[i].auctionSet).toBe('M1');
+    // Verify first 16 lots are M (Marquee)
+    for (let i = 0; i < 16; i++) {
+      expect(sequence[i].auctionSet).toBe('M');
     }
-    // Verify lots 8 to 15 are M2
-    for (let i = 8; i < 16; i++) {
-      expect(sequence[i].auctionSet).toBe('M2');
-    }
-    // Verify lots 16 to 23 are BAT1
-    for (let i = 16; i < 24; i++) {
-      expect(sequence[i].auctionSet).toBe('BAT1');
+    // Verify lots 16 to 46 are BAT (Capped Batters)
+    for (let i = 16; i < 47; i++) {
+      expect(sequence[i].auctionSet).toBe('BAT');
       expect(sequence[i].subRole).toBe('BAT');
     }
   });
@@ -212,38 +216,38 @@ describe('Player Dataset Validation Tests', () => {
     expect(sequence.length).toBe(players.length);
 
     // Fast blitz sequence:
-    // Lots 0-1: M1
-    expect(sequence[0].auctionSet).toBe('M1');
-    expect(sequence[1].auctionSet).toBe('M1');
+    // Lots 0-1: M
+    expect(sequence[0].auctionSet).toBe('M');
+    expect(sequence[1].auctionSet).toBe('M');
 
-    // Lots 2-3: BAT1 (Capped Batters)
-    expect(sequence[2].auctionSet).toBe('BAT1');
+    // Lots 2-3: BAT (Capped Batters)
+    expect(sequence[2].auctionSet).toBe('BAT');
     expect(sequence[2].subRole).toBe('BAT');
-    expect(sequence[3].auctionSet).toBe('BAT1');
+    expect(sequence[3].auctionSet).toBe('BAT');
     expect(sequence[3].subRole).toBe('BAT');
 
-    // Lots 4-5: AR1 (Capped All-Rounders)
-    expect(sequence[4].auctionSet).toBe('AR1');
+    // Lots 4-5: AR (Capped All-Rounders)
+    expect(sequence[4].auctionSet).toBe('AR');
     expect(sequence[4].subRole).toBe('AR');
-    expect(sequence[5].auctionSet).toBe('AR1');
+    expect(sequence[5].auctionSet).toBe('AR');
     expect(sequence[5].subRole).toBe('AR');
 
-    // Lots 6-7: WK1 (Capped Wicketkeepers)
-    expect(sequence[6].auctionSet).toBe('WK1');
+    // Lots 6-7: WK (Capped Wicketkeepers)
+    expect(sequence[6].auctionSet).toBe('WK');
     expect(sequence[6].subRole).toBe('WK');
-    expect(sequence[7].auctionSet).toBe('WK1');
+    expect(sequence[7].auctionSet).toBe('WK');
     expect(sequence[7].subRole).toBe('WK');
 
-    // Lots 8-9: FAST1 (Capped Fast Bowlers)
-    expect(sequence[8].auctionSet).toBe('FAST1');
-    expect(sequence[8].subRole).toBe('FAST');
-    expect(sequence[9].auctionSet).toBe('FAST1');
-    expect(sequence[9].subRole).toBe('FAST');
+    // Lots 8-9: BOWL (Capped Bowlers)
+    expect(sequence[8].auctionSet).toBe('BOWL');
+    expect(['FAST', 'SPIN']).toContain(sequence[8].subRole);
+    expect(sequence[9].auctionSet).toBe('BOWL');
+    expect(['FAST', 'SPIN']).toContain(sequence[9].subRole);
 
-    // Lots 10-11: SPIN1 (Capped Spinners)
-    expect(sequence[10].auctionSet).toBe('SPIN1');
-    expect(sequence[10].subRole).toBe('SPIN');
-    expect(sequence[11].auctionSet).toBe('SPIN1');
-    expect(sequence[11].subRole).toBe('SPIN');
+    // Lots 10-11: UBAT (Uncapped Batters)
+    expect(sequence[10].auctionSet).toBe('UBAT');
+    expect(sequence[10].subRole).toBe('BAT');
+    expect(sequence[11].auctionSet).toBe('UBAT');
+    expect(sequence[11].subRole).toBe('BAT');
   });
 });

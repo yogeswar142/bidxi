@@ -190,11 +190,11 @@ export interface TeamRoster {
 }
 
 export interface SetVotingState {
-  currentSetFinished: string; // e.g. 'M1'
+  currentSetFinished: string; // e.g. 'M'
   timerRemaining: number; // seconds left to vote, e.g. 10
   votingEndsAt?: number | null; // Authoritative epoch timestamp (ms) when voting ends
   eligibleSets: string[]; // sets available to vote on
-  votes: Record<string, string>; // userId -> setCode (e.g. 'user_123': 'FAST1')
+  votes: Record<string, string>; // userId -> setCode (e.g. 'user_123': 'BOWL')
   winningSet: string | null;
   hasMajority: boolean;
   status: 'VOTING' | 'RESOLVED';

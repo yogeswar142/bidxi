@@ -69,7 +69,7 @@ export interface AuctionBalancing {
   fieldingRating: number;
   /** Derivation method note */
   ratingMethod: 'DETERMINISTIC_STATISTICAL_V1';
-  /** IPL Auction Set grouping (M1, M2, BAT1, AR1, etc.) */
+  /** IPL Auction Set grouping (M, BAT, AR, WK, BOWL, UBAT, UAR, UWK, UBOWL) */
   auctionSet?: string;
   /** International capped status */
   cappedStatus?: CappedStatus;

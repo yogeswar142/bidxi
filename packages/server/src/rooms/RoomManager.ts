@@ -85,7 +85,7 @@ function syncParticipantRole(p: Participant): Participant {
 function computeRemainingSetCounts(lots: Player[], startIndex: number): Record<string, number> {
   const counts: Record<string, number> = {};
   for (let i = startIndex; i < lots.length; i++) {
-    const code = lots[i]?.auctionSet || 'ACCEL';
+    const code = lots[i]?.auctionSet || 'UBOWL';
     counts[code] = (counts[code] || 0) + 1;
   }
   return counts;
@@ -1327,15 +1327,15 @@ export class MemoryRoom {
     }
 
     const player = this.auctionLots[index];
-    const currentSetCode = player.auctionSet || 'ACCEL';
-    const setLots = this.auctionLots.filter((p) => (p.auctionSet || 'ACCEL') === currentSetCode);
-    const setIndex = this.auctionLots.slice(0, index + 1).filter((p) => (p.auctionSet || 'ACCEL') === currentSetCode).length;
+    const currentSetCode = player.auctionSet || 'UBOWL';
+    const setLots = this.auctionLots.filter((p) => (p.auctionSet || 'UBOWL') === currentSetCode);
+    const setIndex = this.auctionLots.slice(0, index + 1).filter((p) => (p.auctionSet || 'UBOWL') === currentSetCode).length;
 
     const upcomingSets = Array.from(
       new Set(
         this.auctionLots
           .slice(index + 1)
-          .map((p) => p.auctionSet || 'ACCEL')
+          .map((p) => p.auctionSet || 'UBOWL')
           .filter((s) => s !== currentSetCode)
       )
     );
