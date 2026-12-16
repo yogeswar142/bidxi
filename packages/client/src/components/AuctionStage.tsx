@@ -11,6 +11,8 @@ import {
   getNextBidAmountLakhs,
   calculateMaxAllowedBidLakhs,
   evaluateRoomTeamRatings,
+  evaluateTeamAuctionEligibilityWarning,
+  evaluateTournamentRoomEligibility,
 } from '@ipl-mock-auction/shared';
 import styles from './AuctionStage.module.css';
 import { PlayerCard } from './PlayerCard';
@@ -54,6 +56,9 @@ interface AuctionStageProps {
   user?: AuthenticatedUser | null;
   roomClient?: RoomClient | null;
   roomState?: RoomState | null;
+  isHost?: boolean;
+  wsConnected?: boolean;
+  onStartTournament?: () => void;
   onViewSquadPitch?: () => void;
   onReturnHome?: () => void;
 }
@@ -63,6 +68,9 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   user,
   roomClient,
   roomState,
+  isHost: isHostProp,
+  wsConnected,
+  onStartTournament,
   onViewSquadPitch,
   onReturnHome,
 }) => {
@@ -215,16 +223,36 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
   }, [myTeamCode, roomState]);
 
   const isHost = useMemo(() => {
+    if (typeof isHostProp === 'boolean') return isHostProp;
     if (!isMultiplayer) return true;
     if (!user || !roomState) return false;
     return roomState.hostId === user.id;
-  }, [isMultiplayer, user, roomState]);
+  }, [isHostProp, isMultiplayer, user, roomState]);
 
   const isSpectator = Boolean(
     isMultiplayer && user && roomState?.participants?.[user.id]?.role === 'SPECTATOR'
   );
 
-  const isAuctionCompleted = roomState?.phase === 'COMPLETED';
+  const isAuctionCompleted = roomState?.phase === 'COMPLETED' && !roomState?.tournament;
+
+  const myTeamWarning = useMemo(() => {
+    if (!isMultiplayer || !myTeamCode || !roomState || isSpectator) return null;
+    const wireWarning = roomState.teamWarnings?.[myTeamCode];
+    if (wireWarning) {
+      return wireWarning.messages.length > 0 || wireWarning.blocked ? wireWarning : null;
+    }
+    if (!myRoster || !roomState.config) return null;
+    const computed = evaluateTeamAuctionEligibilityWarning(
+      myRoster.players.map((entry) => entry.player),
+      roomState.config
+    );
+    return computed.messages.length > 0 || computed.blocked ? computed : null;
+  }, [isMultiplayer, myTeamCode, roomState, myRoster, isSpectator]);
+
+  const tournamentEligibility = useMemo(() => {
+    if (!roomState || roomState.phase !== 'COMPLETED') return null;
+    return roomState.tournamentEligibility ?? evaluateTournamentRoomEligibility(roomState);
+  }, [roomState]);
 
   const finalRankings: TeamRatingResult[] = useMemo(() => {
     if (!roomState || roomState.phase !== 'COMPLETED') return [];
@@ -686,6 +714,27 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
         </div>
       )}
 
+      {myTeamWarning && myTeamWarning.messages.length > 0 && (
+        <div
+          className={`${styles.xiWarningBanner} ${
+            myTeamWarning.blocked ? styles.xiWarningBannerBlocked : ''
+          }`}
+          role="status"
+        >
+          <div className={styles.xiWarningTitle}>
+            <IconAlert size={13} />
+            <span>
+              {myTeamWarning.blocked ? 'TOURNAMENT XI BLOCKED' : 'TOURNAMENT XI WARNING'}
+            </span>
+          </div>
+          <ul className={styles.xiWarningList}>
+            {myTeamWarning.messages.map((msg, idx) => (
+              <li key={idx}>{msg}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className={styles.slotMetricsGrid}>
         <div className={styles.slotMetricCard}>
           <span className={styles.slotMetricLabel}>SIGNED</span>
@@ -911,6 +960,17 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
 
         {/* Center Stage: Hero Player on Lit Podium & Bid Controls */}
         <main className={styles.centerStage}>
+          {myTeamWarning && myTeamWarning.messages.length > 0 && (
+            <div
+              className={`${styles.mobileXiWarningBanner} ${
+                myTeamWarning.blocked ? styles.xiWarningBannerBlocked : ''
+              }`}
+              role="status"
+            >
+              <IconAlert size={14} />
+              <span>{myTeamWarning.messages[0]}</span>
+            </div>
+          )}
           {/* Merged Slim Broadcast HUD: Lot + Set Info, Hammer Clock & Current High Bid */}
           <div className={styles.stageHud}>
             <div className={styles.lotInfo}>
@@ -1750,7 +1810,69 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               </div>
             )}
 
+            {tournamentEligibility && (
+              <div
+                className={`${styles.tournamentGateCard} ${
+                  tournamentEligibility.eligible
+                    ? styles.tournamentGateReady
+                    : styles.tournamentGateBlocked
+                }`}
+              >
+                <div className={styles.tournamentGateHeader}>
+                  <IconTrophy size={15} />
+                  <span>
+                    {tournamentEligibility.eligible
+                      ? `TOURNAMENT READY (${tournamentEligibility.eligibleTeams.length} ELIGIBLE TEAMS)`
+                      : 'TOURNAMENT UNAVAILABLE'}
+                  </span>
+                </div>
+                {tournamentEligibility.eligible ? (
+                  <p className={styles.tournamentGateSub}>
+                    Eligible franchises: <strong>{tournamentEligibility.eligibleTeams.join(', ')}</strong>.
+                    {tournamentEligibility.ineligibleTeams.length > 0
+                      ? ` Excluded (illegal XI): ${tournamentEligibility.ineligibleTeams
+                          .map((t) => `${t.teamCode} (${t.reasons[0] || 'ineligible'})`)
+                          .join('; ')}.`
+                      : ' Every franchise meets the 11-player, max 4 overseas, min 1 WK rule.'}
+                  </p>
+                ) : (
+                  <ul className={styles.tournamentGateList}>
+                    {tournamentEligibility.reasons.map((reason, idx) => (
+                      <li key={idx}>{reason}</li>
+                    ))}
+                    {tournamentEligibility.ineligibleTeams.map((team) => (
+                      <li key={team.teamCode}>
+                        <strong>{team.teamCode}:</strong> {team.reasons.join(' ')}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {!tournamentEligibility.eligible && null}
+                {tournamentEligibility.eligible && !isHost && (
+                  <div className={styles.tournamentHostWaitNote}>
+                    Waiting for host to launch the Tournament…
+                  </div>
+                )}
+                {tournamentEligibility.eligible && isHost && wsConnected === false && (
+                  <div className={styles.tournamentHostWaitNote}>
+                    Reconnecting to server before Tournament can start…
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className={styles.modalActionRow}>
+              {tournamentEligibility?.eligible && !roomState?.tournament && isHost && onStartTournament && (
+                <button
+                  type="button"
+                  className={styles.startTournamentBtn}
+                  onClick={onStartTournament}
+                  disabled={wsConnected === false}
+                >
+                  <IconTrophy size={15} />
+                  <span>START TOURNAMENT</span>
+                </button>
+              )}
               {onViewSquadPitch && (
                 <button
                   type="button"

@@ -5,7 +5,7 @@ import { RoomState } from '@ipl-mock-auction/shared';
 import { useAudio } from '../utils/useAudio';
 import { IconExit, IconSettings, IconVolumeMute, IconVolumeOn } from './icons/BidIcons';
 
-export type ActiveScreen = 'HOME' | 'WAR_ROOM' | 'AUCTION' | 'SQUAD_PITCH';
+export type ActiveScreen = 'HOME' | 'WAR_ROOM' | 'AUCTION' | 'TOURNAMENT' | 'SQUAD_PITCH';
 
 interface HeaderProps {
   user: AuthenticatedUser | null;
@@ -17,6 +17,7 @@ interface HeaderProps {
   onLeaveAuction?: () => void;
   isHost?: boolean;
   roomPhase?: RoomState['phase'];
+  hasTournament?: boolean;
   onOpenHostSettings?: () => void;
 }
 
@@ -30,6 +31,7 @@ export const Header: React.FC<HeaderProps> = ({
   onLeaveAuction,
   isHost = false,
   roomPhase,
+  hasTournament = false,
   onOpenHostSettings,
 }) => {
   const { volume, isMuted, toggleMute } = useAudio();
@@ -80,6 +82,16 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <span className={styles.tabFull}>AUCTION</span>
                 <span className={styles.tabShort}>AUCTION</span>
+              </button>
+            )}
+            {(roomPhase === 'TOURNAMENT' || hasTournament) && (
+              <button
+                type="button"
+                className={`${styles.navTab} ${activeScreen === 'TOURNAMENT' ? styles.navTabActive : ''}`}
+                onClick={() => onScreenChange('TOURNAMENT')}
+              >
+                <span className={styles.tabFull}>MATCHES</span>
+                <span className={styles.tabShort}>MATCH</span>
               </button>
             )}
             <button

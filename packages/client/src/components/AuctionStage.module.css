@@ -2012,6 +2012,7 @@
 
 .modalActionRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   justify-content: center;
 }
@@ -2334,4 +2335,149 @@
   .progressFill {
     transition: none !important;
   }
+}
+
+/* Mid-auction XI eligibility warning banners */
+.xiWarningBanner {
+  background: rgba(217, 119, 6, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+
+.xiWarningBannerBlocked {
+  background: rgba(185, 28, 28, 0.16);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.xiWarningTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+}
+
+.xiWarningBannerBlocked .xiWarningTitle {
+  color: #fca5a5;
+}
+
+.xiWarningList {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.mobileXiWarningBanner {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  background: rgba(217, 119, 6, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .mobileXiWarningBanner {
+    display: flex;
+  }
+}
+
+/* Auction Concluded Tournament Gate */
+.tournamentGateCard {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-medium);
+  background: rgba(12, 21, 38, 0.9);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tournamentGateReady {
+  border-color: rgba(212, 175, 55, 0.52);
+  background: rgba(212, 175, 55, 0.08);
+}
+
+.tournamentGateBlocked {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(185, 28, 28, 0.1);
+}
+
+.tournamentGateHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--gold-bright);
+}
+
+.tournamentGateBlocked .tournamentGateHeader {
+  color: #fca5a5;
+}
+
+.tournamentGateSub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.tournamentGateList {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.tournamentHostWaitNote {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cyan-electric);
+}
+
+.startTournamentBtn {
+  flex: 1 1 180px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--gold-bright);
+  background: linear-gradient(180deg, #f5c84b 0%, #d4af37 100%);
+  color: #070d18;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(212, 175, 55, 0.3);
+}
+
+.startTournamentBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

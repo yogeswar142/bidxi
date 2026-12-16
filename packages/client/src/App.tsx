@@ -9,6 +9,7 @@ import { AuctionStage } from './components/AuctionStage';
 import { LobbyView } from './components/LobbyView';
 import { SquadPitchView } from './components/SquadPitchView';
 import { HostSettingsModal } from './components/HostSettingsModal';
+import { TournamentStage } from './components/TournamentStage';
 import { IconAlert, IconArrowRight, IconClose } from './components/icons/BidIcons';
 
 import { RoomClient } from './ws/roomClient';
@@ -53,7 +54,9 @@ export const App: React.FC = () => {
   const [roomClient, setRoomClient] = useState<RoomClient | null>(null);
   const [pastAuctions, setPastAuctions] = useState<PastAuctionRecord[]>([]);
   const [selectedPastAuction, setSelectedPastAuction] = useState<PastAuctionRecord | null>(null);
-  const [squadReturnScreen, setSquadReturnScreen] = useState<'HOME' | 'WAR_ROOM' | 'AUCTION'>('HOME');
+  const [squadReturnScreen, setSquadReturnScreen] = useState<'HOME' | 'WAR_ROOM' | 'AUCTION' | 'TOURNAMENT'>('HOME');
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [serverError, setServerError] = useState<{ message: string; code?: string; at: number } | null>(null);
   const [roomConfig, setRoomConfig] = useState<RoomConfigDraft>({
     startingPurseCr: 100,
     bidTimerSeconds: 15,
@@ -193,7 +196,13 @@ export const App: React.FC = () => {
           if (match) {
             setCurrentRoomCode(match.roomCode);
             connectToRoom(match.roomCode, authUser);
-            setActiveScreen(match.phase === 'AUCTION' || match.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+            setActiveScreen(
+              match.phase === 'TOURNAMENT'
+                ? 'TOURNAMENT'
+                : match.phase === 'AUCTION' || match.phase === 'COMPLETED'
+                ? 'AUCTION'
+                : 'WAR_ROOM'
+            );
           }
           return;
         }
@@ -209,7 +218,13 @@ export const App: React.FC = () => {
           if (match && sameTabRoom === match.roomCode) {
             setCurrentRoomCode(match.roomCode);
             connectToRoom(match.roomCode, authUser);
-            setActiveScreen(match.phase === 'AUCTION' || match.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+            setActiveScreen(
+              match.phase === 'TOURNAMENT'
+                ? 'TOURNAMENT'
+                : match.phase === 'AUCTION' || match.phase === 'COMPLETED'
+                ? 'AUCTION'
+                : 'WAR_ROOM'
+            );
           }
         }
       } catch (err: any) {
@@ -240,6 +255,8 @@ export const App: React.FC = () => {
     }
 
     saveActiveRoomMarker(code);
+    setWsConnected(false);
+    setServerError(null);
 
     const configPayload = initialConfig ? {
       startingPurseCr: initialConfig.startingPurseCr,
@@ -258,30 +275,29 @@ export const App: React.FC = () => {
       },
       {
         onConnected: () => {
+          setWsConnected(true);
+          setServerError(null);
           if (configPayload) {
             client.updateConfig(configPayload);
           }
         },
+        onDisconnected: () => {
+          setWsConnected(false);
+        },
         onStateUpdate: (state) => {
-          setRoomState((prev) => ({
-            ...(prev || {}),
-            ...state,
-            participants: state.participants !== undefined ? state.participants : prev?.participants,
-            teamAssignments: state.teamAssignments !== undefined ? state.teamAssignments : prev?.teamAssignments,
-            teamRosters: state.teamRosters !== undefined ? state.teamRosters : prev?.teamRosters,
-            currentLot: state.currentLot
-              ? {
-                  ...((prev && prev.currentLot) || {}),
-                  ...state.currentLot,
-                }
-              : prev?.currentLot,
-          } as RoomState));
+          setWsConnected(true);
+          setRoomState({ ...state });
         },
         onAuctionStarted: () => {
           setRoomState((prev) => (prev ? { ...prev, phase: 'AUCTION' } : prev));
           setActiveScreen('AUCTION');
         },
+        onTournamentStarted: () => {
+          setRoomState((prev) => (prev ? { ...prev, phase: 'TOURNAMENT' } : prev));
+          setActiveScreen('TOURNAMENT');
+        },
         onError: (errMsg, code) => {
+          setServerError({ message: errMsg, code, at: Date.now() });
           setDiscardBanner(errMsg);
           if (code === 'ROOM_NOT_FOUND' || code === 'ROOM_FULL') {
             saveActiveRoomMarker(null);
@@ -309,8 +325,10 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    if (roomClient && roomState?.phase === 'LOBBY' && activeScreen === 'AUCTION') {
+    if (roomClient && roomState?.phase === 'LOBBY' && (activeScreen === 'AUCTION' || activeScreen === 'TOURNAMENT')) {
       setActiveScreen('WAR_ROOM');
+    } else if (roomClient && roomState?.phase === 'TOURNAMENT' && activeScreen === 'WAR_ROOM') {
+      setActiveScreen('TOURNAMENT');
     }
   }, [roomClient, roomState?.phase, activeScreen]);
 
@@ -343,7 +361,13 @@ export const App: React.FC = () => {
   const handleResumeRoom = (roomCode: string, phase: ActiveMatchPrompt['phase']) => {
     setCurrentRoomCode(roomCode);
     connectToRoom(roomCode);
-    setActiveScreen(phase === 'AUCTION' || phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+    setActiveScreen(
+      phase === 'TOURNAMENT'
+        ? 'TOURNAMENT'
+        : phase === 'AUCTION' || phase === 'COMPLETED'
+        ? 'AUCTION'
+        : 'WAR_ROOM'
+    );
   };
 
   const handleCreateRoom = async (config: RoomConfigDraft) => {
@@ -397,15 +421,32 @@ export const App: React.FC = () => {
         setRoomState(hydrateWireRoomState(data.state));
       }
       connectToRoom(normalizedCode);
-      setActiveScreen(data?.state?.phase === 'AUCTION' || data?.state?.phase === 'COMPLETED' ? 'AUCTION' : 'WAR_ROOM');
+      const joinedPhase = data?.state?.phase;
+      const joinedHasTournament = Boolean(data?.state?.tournament);
+      setActiveScreen(
+        joinedPhase === 'TOURNAMENT' || (joinedPhase === 'COMPLETED' && joinedHasTournament)
+          ? 'TOURNAMENT'
+          : joinedPhase === 'AUCTION' || joinedPhase === 'COMPLETED'
+          ? 'AUCTION'
+          : 'WAR_ROOM'
+      );
     } catch (err: any) {
       setDiscardBanner(err?.message || 'Unable to reach auction server.');
     }
   };
 
   const handleScreenChange = (screen: ActiveScreen) => {
-    if (roomClient && roomState?.phase === 'LOBBY' && screen === 'AUCTION') {
+    if (roomClient && roomState?.phase === 'LOBBY' && (screen === 'AUCTION' || screen === 'TOURNAMENT')) {
       setDiscardBanner('The auction has not started yet. Only the host can start from the lobby.');
+      return;
+    }
+    if (
+      roomClient &&
+      screen === 'TOURNAMENT' &&
+      roomState?.phase !== 'TOURNAMENT' &&
+      !roomState?.tournament
+    ) {
+      setDiscardBanner('Tournament mode starts after the auction concludes.');
       return;
     }
     if (activeScreen === 'WAR_ROOM' && screen === 'HOME') {
@@ -419,7 +460,13 @@ export const App: React.FC = () => {
       setSelectedPastAuction(null);
       if (activeScreen !== 'SQUAD_PITCH') {
         setSquadReturnScreen(
-          activeScreen === 'AUCTION' ? 'AUCTION' : activeScreen === 'WAR_ROOM' ? 'WAR_ROOM' : 'HOME'
+          activeScreen === 'TOURNAMENT'
+            ? 'TOURNAMENT'
+            : activeScreen === 'AUCTION'
+            ? 'AUCTION'
+            : activeScreen === 'WAR_ROOM'
+            ? 'WAR_ROOM'
+            : 'HOME'
         );
       }
     }
@@ -537,6 +584,7 @@ export const App: React.FC = () => {
         onLeaveAuction={handleLeaveAuction}
         isHost={isHost}
         roomPhase={roomState?.phase}
+        hasTournament={Boolean(roomState?.tournament)}
         onOpenHostSettings={() => setShowHostSettingsModal(true)}
       />
 
@@ -619,11 +667,31 @@ export const App: React.FC = () => {
             user={user}
             roomClient={roomClient}
             roomState={roomState}
+            isHost={isHost}
+            wsConnected={wsConnected}
+            onStartTournament={() => roomClient?.startTournament()}
             onViewSquadPitch={() => {
               setSelectedPastAuction(null);
               setSquadReturnScreen('AUCTION');
               setActiveScreen('SQUAD_PITCH');
             }}
+            onReturnHome={() => {
+              saveActiveRoomMarker(null);
+              roomClient?.disconnect();
+              setRoomClient(null);
+              setRoomState(null);
+              setActiveScreen('HOME');
+            }}
+          />
+        )}
+        {activeScreen === 'TOURNAMENT' && roomState && (
+          <TournamentStage
+            user={user}
+            roomClient={roomClient}
+            roomState={roomState}
+            wsConnected={wsConnected}
+            serverError={serverError}
+            onClearServerError={() => setServerError(null)}
             onReturnHome={() => {
               saveActiveRoomMarker(null);
               roomClient?.disconnect();
@@ -640,7 +708,9 @@ export const App: React.FC = () => {
             roomState={selectedPastAuction ? null : roomState}
             pastAuction={selectedPastAuction}
             backLabel={
-              squadReturnScreen === 'AUCTION'
+              squadReturnScreen === 'TOURNAMENT'
+                ? '← TOURNAMENT'
+                : squadReturnScreen === 'AUCTION'
                 ? '← AUCTION'
                 : squadReturnScreen === 'WAR_ROOM'
                 ? '← LOBBY'

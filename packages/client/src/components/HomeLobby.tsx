@@ -31,7 +31,7 @@ import {
 
 export interface ActiveMatchPrompt {
   roomCode: string;
-  phase: 'LOBBY' | 'AUCTION' | 'COMPLETED';
+  phase: 'LOBBY' | 'AUCTION' | 'TOURNAMENT' | 'COMPLETED';
 }
 
 export interface RoomConfigDraft {
@@ -575,6 +575,7 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
                     }}
                   >
                     <option value={5}>5 Players (Fast Mode)</option>
+                    <option value={11}>11 Players (Min XI)</option>
                     <option value={15}>15 Players (Quick)</option>
                     <option value={18}>18 Players (Standard)</option>
                     <option value={20}>20 Players</option>

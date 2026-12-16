@@ -320,6 +320,15 @@
   .tabShort {
     display: inline;
   }
+  .navTabs {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .navTabs::-webkit-scrollbar {
+    display: none;
+  }
   .navTab {
     min-height: 44px;
     min-width: 44px;
@@ -328,6 +337,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
   }
   .leaveAuctionBtn {
     min-height: 44px;

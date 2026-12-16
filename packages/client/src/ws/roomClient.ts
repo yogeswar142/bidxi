@@ -3,6 +3,8 @@ import {
   ServerMessage,
   RoomState,
   AuctionConfig,
+  BattingTactic,
+  BowlingPlacement,
   ClockSyncTracker,
   RoomSequenceTracker,
   applyRoomServerEvent,
@@ -18,6 +20,7 @@ export interface RoomClientCallbacks {
   onError?: (message: string, code?: string) => void;
   onAuctionStarted?: () => void;
   onAuctionCompleted?: (summary: any) => void;
+  onTournamentStarted?: () => void;
   onRoomDiscarded?: (reason: string) => void;
   onConnected?: () => void;
   onDisconnected?: () => void;
@@ -58,6 +61,10 @@ export class RoomClient {
 
   public getServerNow(localNow = Date.now()): number {
     return this.clockSync.getServerNow(localNow);
+  }
+
+  public isConnected(): boolean {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
   constructor(
@@ -232,6 +239,38 @@ export class RoomClient {
     this.send({ type: 'END_AUCTION' });
   }
 
+  public startTournament() {
+    this.send({ type: 'START_TOURNAMENT' });
+  }
+
+  public submitMatchXI(matchId: string, turnId: number, playerIds: string[]) {
+    this.send({ type: 'SUBMIT_MATCH_XI', matchId, turnId, playerIds });
+  }
+
+  public submitBattingTactic(matchId: string, turnId: number, tactic: BattingTactic, nextBatterId?: string) {
+    this.send({ type: 'SUBMIT_BATTING_TACTIC', matchId, turnId, tactic, ...(nextBatterId ? { nextBatterId } : {}) });
+  }
+
+  public submitBowlingPlan(matchId: string, turnId: number, bowlerId: string, placement: BowlingPlacement) {
+    this.send({ type: 'SUBMIT_BOWLING_PLAN', matchId, turnId, bowlerId, placement });
+  }
+
+  public submitNextBatter(matchId: string, turnId: number, playerId: string) {
+    this.send({ type: 'SUBMIT_NEXT_BATTER', matchId, turnId, playerId });
+  }
+
+  public autoPlayMatch(matchId: string) {
+    this.send({ type: 'AUTO_PLAY_MATCH', matchId });
+  }
+
+  public pauseTournament() {
+    this.send({ type: 'PAUSE_TOURNAMENT' });
+  }
+
+  public resumeTournament() {
+    this.send({ type: 'RESUME_TOURNAMENT' });
+  }
+
   public leaveRoom() {
     this.send({ type: 'LEAVE_ROOM' });
     this.disconnect();
@@ -321,7 +360,18 @@ export class RoomClient {
       case 'NEXT_SET_QUEUED':
       case 'LOT_STARTED':
       case 'LOT_SOLD':
-      case 'LOT_UNSOLD': {
+      case 'LOT_UNSOLD':
+      case 'TEAM_XI_WARNING':
+      case 'TOURNAMENT_ROUND_STARTED':
+      case 'MATCH_XI_LOCKED':
+      case 'MATCH_STARTED':
+      case 'MATCH_TURN_LOCKED':
+      case 'MATCH_OVER_RESULT':
+      case 'MATCH_AUTO_PLAY_VOTED':
+      case 'TOURNAMENT_MATCH_COMPLETED':
+      case 'TOURNAMENT_COMPLETED':
+      case 'TOURNAMENT_PAUSED':
+      case 'TOURNAMENT_RESUMED': {
         this.localState = applyRoomServerEvent(this.localState, msg);
         if (this.localState) {
           this.currentLotNumber = this.localState.currentLot?.lotNumber ?? null;
@@ -329,6 +379,14 @@ export class RoomClient {
         }
         break;
       }
+
+      case 'TOURNAMENT_STARTED':
+        this.localState = applyRoomServerEvent(this.localState, msg);
+        if (this.localState) {
+          this.callbacks.onStateUpdate(this.localState);
+        }
+        this.callbacks.onTournamentStarted?.();
+        break;
 
       case 'BID_UPDATE':
         if (this.currentLotNumber && msg.lotNumber && msg.lotNumber !== this.currentLotNumber) {

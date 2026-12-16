@@ -325,3 +325,22 @@ export const IconInfo: React.FC<IconProps> = ({ size = 15, className }) => (
     <line x1="12" y1="8" x2="12.01" y2="8" />
   </svg>
 );
+
+export const IconChevronUp: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <path d="M18 15l-6-6-6 6" />
+  </svg>
+);
+
+export const IconChevronDown: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+);
+
+export const IconLock: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <rect x="4" y="11" width="16" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </svg>
+);
