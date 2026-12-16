@@ -18,4 +18,5 @@ export const CANONICAL_PLAYERS: Player[] = rawPlayers as Player[];
 export const MIN_PLAYER_BASE_PRICE_LAKHS: number = getLowestBasePriceLakhs(CANONICAL_PLAYERS);
 
 export * from './rules/bidding';
+export * from './rules/clockSync';
 export * from './rules/teamRating';

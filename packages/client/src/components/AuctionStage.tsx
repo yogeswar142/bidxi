@@ -121,13 +121,22 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     ? (highestBidderUsername ? `${highestBidderTeam} (${highestBidderUsername})` : highestBidderTeam)
     : 'NO BIDS YET';
 
+  const estimatedServerNow = nowMs + (roomClient?.getClockOffsetMs() ?? 0);
+
   const secondsRemaining = isMultiplayer && currentLot
     ? (roomState?.isPaused
         ? currentLot.timerRemaining
         : currentLot.lotEndsAt
-          ? Math.max(0, Math.ceil((currentLot.lotEndsAt - nowMs) / 1000))
+          ? Math.max(0, Math.ceil((currentLot.lotEndsAt - estimatedServerNow) / 1000))
           : currentLot.timerRemaining)
     : soloTimer;
+
+  const setVotingSecondsRemaining =
+    isMultiplayer && roomState?.setVotingState
+      ? roomState.setVotingState.votingEndsAt
+        ? Math.max(0, Math.ceil((roomState.setVotingState.votingEndsAt - estimatedServerNow) / 1000))
+        : roomState.setVotingState.timerRemaining
+      : 0;
 
   const lotStatus = isMultiplayer && currentLot
     ? currentLot.status
@@ -137,14 +146,18 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     ? currentLot.lotNumber
     : soloIndex + 1;
 
+  const isSetVotingActive = Boolean(isMultiplayer && roomState?.setVotingState?.status === 'VOTING');
+
   useEffect(() => {
-    if (!isMultiplayer || roomState?.isPaused || lotStatus !== 'BIDDING' || !currentLot?.lotEndsAt) {
+    const shouldTickLot = Boolean(isMultiplayer && !roomState?.isPaused && lotStatus === 'BIDDING' && currentLot?.lotEndsAt);
+    const shouldTickVote = Boolean(isSetVotingActive && roomState?.setVotingState?.votingEndsAt);
+    if (!shouldTickLot && !shouldTickVote) {
       return;
     }
     setNowMs(Date.now());
     const tick = setInterval(() => setNowMs(Date.now()), 250);
     return () => clearInterval(tick);
-  }, [isMultiplayer, roomState?.isPaused, lotStatus, currentLot?.lotEndsAt]);
+  }, [isMultiplayer, roomState?.isPaused, lotStatus, currentLot?.lotEndsAt, isSetVotingActive, roomState?.setVotingState?.votingEndsAt]);
 
   useEffect(() => {
     if (!isMultiplayer || !currentPlayer) return;
@@ -1735,7 +1748,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               <div className={styles.setVotingBadge}>
                 <IconVote size={13} />
                 <span>
-                  INTER-SET VOTE · {roomState.setVotingState.status === 'VOTING' ? `${roomState.setVotingState.timerRemaining}s REMAINING` : 'RESOLVED'}
+                  INTER-SET VOTE · {roomState.setVotingState.status === 'VOTING' ? `${setVotingSecondsRemaining}s REMAINING` : 'RESOLVED'}
                 </span>
               </div>
               <h2 className={styles.setVotingTitle}>

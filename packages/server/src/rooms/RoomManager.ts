@@ -917,6 +917,11 @@ export class MemoryRoom {
       }
 
       case 'HEARTBEAT': {
+        this.sendToUser(userId, {
+          type: 'HEARTBEAT_ACK',
+          clientSentAt: msg.clientSentAt,
+          serverTime: Date.now(),
+        });
         break;
       }
     }
@@ -1521,6 +1526,7 @@ export class MemoryRoom {
     this.state.setVotingState = {
       currentSetFinished,
       timerRemaining: this.options.setVotingDurationSec,
+      votingEndsAt: Date.now() + this.options.setVotingDurationSec * 1000,
       eligibleSets,
       votes: {},
       winningSet: null,
@@ -1647,6 +1653,7 @@ export class MemoryRoom {
     }
 
     this.state.setVotingState.status = 'RESOLVED';
+    this.state.setVotingState.votingEndsAt = null;
     this.state.setVotingState.winningSet = winningSet;
     this.state.setVotingState.hasMajority = hasMajority;
 

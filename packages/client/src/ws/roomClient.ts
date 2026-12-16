@@ -1,4 +1,4 @@
-import { ClientMessage, ServerMessage, RoomState, AuctionConfig } from '@ipl-mock-auction/shared';
+import { ClientMessage, ServerMessage, RoomState, AuctionConfig, ClockSyncTracker } from '@ipl-mock-auction/shared';
 import { isRunningInDiscord } from '../discord/sdk';
 import { getActiveSessionToken } from '../auth/authClient';
 import { recordClientMessageReceive } from '../utils/syncDebug';
@@ -32,12 +32,18 @@ export class RoomClient {
   private initialConfig?: Partial<AuctionConfig>;
   private reconnectTimer: any = null;
   private heartbeatTimer: any = null;
+  private syncBurstTimers: Array<ReturnType<typeof setTimeout>> = [];
   private isExplicitlyClosed = false;
   private currentLotNumber: number | null = null;
-  private clockOffsetMs = 0;
+  private clockSync = new ClockSyncTracker();
+  private hasInitialSync = false;
 
   public getClockOffsetMs(): number {
-    return this.clockOffsetMs;
+    return this.clockSync.getOffsetMs();
+  }
+
+  public getServerNow(localNow = Date.now()): number {
+    return this.clockSync.getServerNow(localNow);
   }
 
   constructor(
@@ -100,7 +106,7 @@ export class RoomClient {
             bytes,
             receiveAtMs,
             serverTime: msg.serverTime,
-            clockOffsetMs: this.clockOffsetMs,
+            clockOffsetMs: this.getClockOffsetMs(),
             lotNumber:
               msg.type === 'BID_UPDATE'
                 ? msg.lotNumber
@@ -108,7 +114,7 @@ export class RoomClient {
                 ? msg.state.currentLot?.lotNumber
                 : undefined,
           });
-          this.handleServerMessage(msg);
+          this.handleServerMessage(msg, receiveAtMs);
         } catch (e) {
           console.error('[WS CLIENT] Parse error:', e);
         }
@@ -215,6 +221,7 @@ export class RoomClient {
   public disconnect() {
     this.isExplicitlyClosed = true;
     this.stopHeartbeat();
+    this.stopSyncBurst();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -225,9 +232,12 @@ export class RoomClient {
     }
   }
 
-  private handleServerMessage(msg: ServerMessage) {
+  private handleServerMessage(msg: ServerMessage, receiveAtMs = Date.now()) {
     switch (msg.type) {
       case 'AUTH_OK':
+        this.clockSync.reset();
+        this.hasInitialSync = false;
+        this.startSyncBurst();
         this.send({
           type: 'JOIN_ROOM',
           roomCode: this.roomCode,
@@ -236,6 +246,17 @@ export class RoomClient {
         });
         this.callbacks.onConnected?.();
         this.startHeartbeat();
+        break;
+
+      case 'HEARTBEAT_ACK':
+        if (typeof msg.clientSentAt === 'number') {
+          this.clockSync.recordSample({
+            clientSentAt: msg.clientSentAt,
+            clientRecvAt: receiveAtMs,
+            serverTime: msg.serverTime,
+            isHeartbeat: this.hasInitialSync,
+          });
+        }
         break;
 
       case 'ROOM_STATE_SNAPSHOT':
@@ -328,14 +349,36 @@ export class RoomClient {
     }
   }
 
+  private startSyncBurst() {
+    this.stopSyncBurst();
+    const offsets = [0, 100, 200, 300, 400];
+    offsets.forEach((delay, idx) => {
+      const t = setTimeout(() => {
+        if (idx === offsets.length - 1) {
+          this.hasInitialSync = true;
+        }
+        this.send({ type: 'HEARTBEAT', clientSentAt: Date.now() });
+      }, delay);
+      this.syncBurstTimers.push(t);
+    });
+  }
+
+  private stopSyncBurst() {
+    for (const t of this.syncBurstTimers) {
+      clearTimeout(t);
+    }
+    this.syncBurstTimers = [];
+  }
+
   private startHeartbeat() {
     this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      this.send({ type: 'HEARTBEAT' });
+      this.send({ type: 'HEARTBEAT', clientSentAt: Date.now() });
     }, 15000);
   }
 
   private stopHeartbeat() {
+    this.stopSyncBurst();
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

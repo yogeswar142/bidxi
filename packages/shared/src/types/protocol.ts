@@ -68,6 +68,7 @@ export interface TeamRoster {
 export interface SetVotingState {
   currentSetFinished: string; // e.g. 'M1'
   timerRemaining: number; // seconds left to vote, e.g. 10
+  votingEndsAt?: number | null; // Authoritative epoch timestamp (ms) when voting ends
   eligibleSets: string[]; // sets available to vote on
   votes: Record<string, string>; // userId -> setCode (e.g. 'user_123': 'FAST1')
   winningSet: string | null;
@@ -142,11 +143,12 @@ export type ClientMessage =
   | { type: 'UPDATE_CONFIG'; config: Partial<AuctionConfig> }
   | { type: 'END_AUCTION' }
   | { type: 'LEAVE_ROOM' }
-  | { type: 'HEARTBEAT' };
+  | { type: 'HEARTBEAT'; clientSentAt?: number };
 
 // Server -> Client messages
 export type ServerMessage =
   | { type: 'AUTH_OK'; user: AuthUserProfile; serverTime?: number }
+  | { type: 'HEARTBEAT_ACK'; clientSentAt?: number; serverTime: number }
   | { type: 'ROOM_STATE_SNAPSHOT'; state: RoomState; serverTime?: number }
   | { type: 'PARTICIPANT_UPDATE'; participants: Record<string, Participant>; teamAssignments: Record<string, string>; serverTime?: number }
   | { type: 'TEAM_CLAIMED'; teamCode: string; userId: string; serverTime?: number }

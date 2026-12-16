@@ -791,4 +791,16 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       else process.env.DISCORD_BOT_TOKEN = prevToken;
     }
   });
+
+  test('HEARTBEAT replies with HEARTBEAT_ACK echoing clientSentAt and serverTime', () => {
+    const room = manager.createRoom('host-hb', 'XI-HB01');
+    const conn = connectUser(room, 'host-hb', 'HostHB');
+    conn.messages.length = 0;
+
+    room.handleMessage(makeSender('host-hb'), { type: 'HEARTBEAT', clientSentAt: 123456789 });
+    const ack = conn.messages.find((m) => m.type === 'HEARTBEAT_ACK') as Extract<ServerMessage, { type: 'HEARTBEAT_ACK' }> | undefined;
+    assert.ok(ack);
+    assert.equal(ack.clientSentAt, 123456789);
+    assert.equal(typeof ack.serverTime, 'number');
+  });
 });
