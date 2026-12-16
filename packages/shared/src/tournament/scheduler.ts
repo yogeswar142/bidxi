@@ -18,16 +18,26 @@ function getPlayoffQualifyCount(format: TournamentFormat): number {
   return 4;
 }
 
+export interface RoundRobinPairing {
+  roundNumber: number;
+  teamACode: string;
+  teamBCode: string;
+}
+
 /**
  * Generates a balanced single round-robin match pairing using the circle method
- * so consecutive fixtures rotate teams cleanly.
+ * where every fixture in a given `roundNumber` is team-disjoint so matches run in parallel.
  */
 export function generateRoundRobinPairs(teamCodes: ReadonlyArray<string>): Array<[string, string]> {
+  return generateRoundRobinSchedule(teamCodes).map((p) => [p.teamACode, p.teamBCode]);
+}
+
+export function generateRoundRobinSchedule(teamCodes: ReadonlyArray<string>): RoundRobinPairing[] {
   const list: Array<string | null> = [...teamCodes];
   if (list.length % 2 === 1) list.push(null);
 
   const n = list.length;
-  const pairs: Array<[string, string]> = [];
+  const pairings: RoundRobinPairing[] = [];
   const fixed = list[0];
   let rotating = list.slice(1);
 
@@ -37,13 +47,17 @@ export function generateRoundRobinPairs(teamCodes: ReadonlyArray<string>): Array
       const a = circle[i];
       const b = circle[n - 1 - i];
       if (a !== null && b !== null) {
-        pairs.push(round % 2 === 0 ? [a, b] : [b, a]);
+        pairings.push({
+          roundNumber: round + 1,
+          teamACode: round % 2 === 0 ? a : b,
+          teamBCode: round % 2 === 0 ? b : a,
+        });
       }
     }
     rotating = [rotating[rotating.length - 1], ...rotating.slice(0, rotating.length - 1)];
   }
 
-  return pairs;
+  return pairings;
 }
 
 export function createTournamentState(params: {
@@ -65,6 +79,7 @@ export function createTournamentState(params: {
       fixtures.push({
         matchId: `${params.tournamentId}-M${matchNum}`,
         matchNumber: matchNum,
+        roundNumber: game,
         round: 'LEAGUE',
         label: `Series Match ${game}`,
         teamACode: game % 2 === 1 ? a : b,
@@ -75,15 +90,18 @@ export function createTournamentState(params: {
       matchNum++;
     }
   } else {
-    const pairs = generateRoundRobinPairs(uniqueTeams);
-    for (const [teamACode, teamBCode] of pairs) {
+    const schedule = generateRoundRobinSchedule(uniqueTeams);
+    let maxLeagueRound = 0;
+    for (const pair of schedule) {
+      maxLeagueRound = Math.max(maxLeagueRound, pair.roundNumber);
       fixtures.push({
         matchId: `${params.tournamentId}-M${matchNum}`,
         matchNumber: matchNum,
+        roundNumber: pair.roundNumber,
         round: 'LEAGUE',
         label: `Match ${matchNum}`,
-        teamACode,
-        teamBCode,
+        teamACode: pair.teamACode,
+        teamBCode: pair.teamBCode,
         status: 'SCHEDULED',
         result: null,
       });
@@ -94,6 +112,7 @@ export function createTournamentState(params: {
       fixtures.push({
         matchId: `${params.tournamentId}-FINAL`,
         matchNumber: matchNum,
+        roundNumber: maxLeagueRound + 1,
         round: 'FINAL',
         label: 'Final',
         teamACode: null,
@@ -106,6 +125,7 @@ export function createTournamentState(params: {
         {
           matchId: `${params.tournamentId}-Q1`,
           matchNumber: matchNum++,
+          roundNumber: maxLeagueRound + 1,
           round: 'QUALIFIER_1',
           label: 'Qualifier 1',
           teamACode: null,
@@ -116,6 +136,7 @@ export function createTournamentState(params: {
         {
           matchId: `${params.tournamentId}-ELIM`,
           matchNumber: matchNum++,
+          roundNumber: maxLeagueRound + 1,
           round: 'ELIMINATOR',
           label: 'Eliminator',
           teamACode: null,
@@ -126,6 +147,7 @@ export function createTournamentState(params: {
         {
           matchId: `${params.tournamentId}-Q2`,
           matchNumber: matchNum++,
+          roundNumber: maxLeagueRound + 2,
           round: 'QUALIFIER_2',
           label: 'Qualifier 2',
           teamACode: null,
@@ -136,6 +158,7 @@ export function createTournamentState(params: {
         {
           matchId: `${params.tournamentId}-FINAL`,
           matchNumber: matchNum,
+          roundNumber: maxLeagueRound + 3,
           round: 'FINAL',
           label: 'Final',
           teamACode: null,
@@ -172,6 +195,19 @@ export function getNextPlayableFixture(state: TournamentState): TournamentFixtur
       (f) => (f.status === 'IN_PROGRESS' || f.status === 'SCHEDULED') && f.teamACode !== null && f.teamBCode !== null
     ) ?? null
   );
+}
+
+/**
+ * Returns all team-disjoint playable fixtures belonging to the lowest incomplete round
+ * so matches in the same league round (or Q1 + Eliminator) run in parallel.
+ */
+export function getRoundPlayableFixtures(state: TournamentState): TournamentFixture[] {
+  const candidates = state.fixtures.filter(
+    (f) => (f.status === 'IN_PROGRESS' || f.status === 'SCHEDULED') && f.teamACode !== null && f.teamBCode !== null
+  );
+  if (candidates.length === 0) return [];
+  const minRound = Math.min(...candidates.map((f) => f.roundNumber));
+  return candidates.filter((f) => f.roundNumber === minRound);
 }
 
 /**

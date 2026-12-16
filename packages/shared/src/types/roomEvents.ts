@@ -1,4 +1,9 @@
-import { Participant, RoomState, ServerMessage } from './protocol';
+import {
+  MatchInningsPublicState,
+  Participant,
+  RoomState,
+  ServerMessage,
+} from './protocol';
 import { fromWirePlayerRef, hydrateWireRoomState, hydrateWireTeamRosters } from './wireState';
 
 function syncParticipantRole(p: Participant): Participant {
@@ -291,8 +296,274 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
             }
           : {}),
         ...(summary?.teamRatings ? { teamRatings: summary.teamRatings } : {}),
+        ...(summary?.tournamentEligibility !== undefined
+          ? { tournamentEligibility: summary.tournamentEligibility }
+          : {}),
         ...(summary?.teamRosters ? { teamRosters: hydrateWireTeamRosters(summary.teamRosters) } : {}),
         ...(summary?.participants ? { participants: summary.participants } : {}),
+      };
+    }
+
+    case 'TEAM_XI_WARNING': {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        teamWarnings: {
+          ...(prev.teamWarnings || {}),
+          [msg.teamCode]: { blocked: msg.blocked, messages: msg.messages },
+        },
+      };
+    }
+
+    case 'TOURNAMENT_STARTED': {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        phase: 'TOURNAMENT',
+        isPaused: false,
+        restoredPauseNotice: false,
+        pausedRemainingMs: null,
+        tournament: msg.tournament,
+        activeMatches: msg.activeMatches,
+      };
+    }
+
+    case 'TOURNAMENT_ROUND_STARTED': {
+      if (!prev || !prev.tournament) return prev;
+      const startedIds = new Set(Object.keys(msg.activeMatches));
+      return {
+        ...prev,
+        tournament: {
+          ...prev.tournament,
+          phase: msg.phase,
+          fixtures: prev.tournament.fixtures.map((f) =>
+            startedIds.has(f.matchId) ? { ...f, status: 'IN_PROGRESS' } : f
+          ),
+        },
+        activeMatches: msg.activeMatches,
+      };
+    }
+
+    case 'MATCH_XI_LOCKED': {
+      const m = prev?.activeMatches?.[msg.matchId];
+      if (!prev || !m) return prev;
+      return {
+        ...prev,
+        activeMatches: {
+          ...prev.activeMatches,
+          [msg.matchId]: {
+            ...m,
+            xiSubmitted: msg.xiSubmitted,
+          },
+        },
+      };
+    }
+
+    case 'MATCH_STARTED': {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        ...(prev.tournament
+          ? {
+              tournament: {
+                ...prev.tournament,
+                fixtures: prev.tournament.fixtures.map((f) =>
+                  f.matchId === msg.matchId ? { ...f, status: 'IN_PROGRESS' } : f
+                ),
+              },
+            }
+          : {}),
+        activeMatches: {
+          ...(prev.activeMatches || {}),
+          [msg.matchId]: msg.match,
+        },
+      };
+    }
+
+    case 'MATCH_TURN_LOCKED': {
+      const m = prev?.activeMatches?.[msg.matchId];
+      if (!prev || !m || m.turnId !== msg.turnId) return prev;
+      return {
+        ...prev,
+        activeMatches: {
+          ...prev.activeMatches,
+          [msg.matchId]: {
+            ...m,
+            battingLocked: msg.battingLocked,
+            bowlingLocked: msg.bowlingLocked,
+          },
+        },
+      };
+    }
+
+    case 'MATCH_OVER_RESULT': {
+      const m = prev?.activeMatches?.[msg.matchId];
+      if (!prev || !m) return prev;
+
+      const delta = msg.inningsDelta;
+      const existingInnings = m[delta.inningsKey] as MatchInningsPublicState | null;
+      const updatedInnings: MatchInningsPublicState | null = existingInnings
+        ? {
+            ...existingInnings,
+            runs: delta.runs,
+            wickets: delta.wickets,
+            legalBalls: delta.legalBalls,
+            extras: delta.extras,
+            strikerId: delta.strikerId,
+            nonStrikerId: delta.nonStrikerId,
+            activeBowlerId: delta.activeBowlerId,
+            lastOverBowlerId: delta.lastOverBowlerId,
+            currentOverLegalBalls: delta.currentOverLegalBalls,
+            currentOverRuns: delta.currentOverRuns,
+            currentOverWickets: delta.currentOverWickets,
+            currentOverExtras: delta.currentOverExtras,
+            freeHitNextBall: delta.freeHitNextBall,
+            consecutiveDots: delta.consecutiveDots,
+            partnershipRuns: delta.partnershipRuns,
+            partnershipBalls: delta.partnershipBalls,
+            batters: { ...existingInnings.batters, ...delta.updatedBatters },
+            bowlers: { ...existingInnings.bowlers, ...delta.updatedBowlers },
+            unusedBatterIds: delta.unusedBatterIds,
+            completed: delta.completed,
+          }
+        : null;
+
+      return {
+        ...prev,
+        activeMatches: {
+          ...prev.activeMatches,
+          [msg.matchId]: {
+            ...m,
+            turnId: msg.nextTurnId,
+            turnState: msg.turnState,
+            phase: msg.phase,
+            turnEndsAt: msg.turnEndsAt,
+            battingLocked: msg.battingLocked,
+            bowlingLocked: msg.bowlingLocked,
+            [delta.inningsKey]: updatedInnings,
+            ...(msg.newInnings
+              ? {
+                  [msg.newInnings.key]: msg.newInnings.state,
+                  ...(msg.newInnings.superOverCount !== undefined
+                    ? { superOverCount: msg.newInnings.superOverCount }
+                    : {}),
+                }
+              : {}),
+            overSummaries: msg.overSummary
+              ? [...m.overSummaries, msg.overSummary]
+              : m.overSummaries,
+            recentBalls: msg.balls,
+          },
+        },
+      };
+    }
+
+    case 'MATCH_AUTO_PLAY_VOTED': {
+      const m = prev?.activeMatches?.[msg.matchId];
+      if (!prev || !m) return prev;
+      return {
+        ...prev,
+        activeMatches: {
+          ...prev.activeMatches,
+          [msg.matchId]: {
+            ...m,
+            autoPlayVotes: msg.autoPlayVotes,
+          },
+        },
+      };
+    }
+
+    case 'TOURNAMENT_MATCH_COMPLETED': {
+      if (!prev) return prev;
+      const updatedMap = new Map(msg.updatedFixtures.map((f) => [f.matchId, f]));
+      const existingMatch = prev.activeMatches?.[msg.matchId];
+
+      return {
+        ...prev,
+        ...(prev.tournament
+          ? {
+              tournament: {
+                ...prev.tournament,
+                phase: msg.phase,
+                standings: msg.standings,
+                championTeamCode: msg.championTeamCode,
+                runnerUpTeamCode: msg.runnerUpTeamCode,
+                fixtures: prev.tournament.fixtures.map((f) => updatedMap.get(f.matchId) ?? f),
+              },
+            }
+          : {}),
+        ...(existingMatch
+          ? {
+              activeMatches: {
+                ...prev.activeMatches,
+                [msg.matchId]: {
+                  ...existingMatch,
+                  turnState: 'COMPLETED',
+                  phase: 'COMPLETED',
+                  turnEndsAt: null,
+                  xiPrepEndsAt: null,
+                  battingLocked: false,
+                  bowlingLocked: false,
+                  result: msg.result,
+                },
+              },
+            }
+          : {}),
+      };
+    }
+
+    case 'TOURNAMENT_COMPLETED': {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        phase: 'COMPLETED',
+        isPaused: false,
+        restoredPauseNotice: false,
+        pausedRemainingMs: null,
+        tournament: msg.tournament,
+        activeMatches: {},
+      };
+    }
+
+    case 'TOURNAMENT_PAUSED': {
+      if (!prev) return prev;
+      const nextMatches = { ...(prev.activeMatches || {}) };
+      for (const [id, remMs] of Object.entries(msg.pausedRemainingByMatch)) {
+        if (nextMatches[id]) {
+          nextMatches[id] = {
+            ...nextMatches[id],
+            turnEndsAt: null,
+            xiPrepEndsAt: null,
+            pausedRemainingMs: remMs,
+          };
+        }
+      }
+      return {
+        ...prev,
+        isPaused: true,
+        restoredPauseNotice: false,
+        activeMatches: nextMatches,
+      };
+    }
+
+    case 'TOURNAMENT_RESUMED': {
+      if (!prev) return prev;
+      const nextMatches = { ...(prev.activeMatches || {}) };
+      for (const [id, deadlines] of Object.entries(msg.turnDeadlinesByMatch)) {
+        if (nextMatches[id]) {
+          nextMatches[id] = {
+            ...nextMatches[id],
+            xiPrepEndsAt: deadlines.xiPrepEndsAt,
+            turnEndsAt: deadlines.turnEndsAt,
+            pausedRemainingMs: null,
+          };
+        }
+      }
+      return {
+        ...prev,
+        isPaused: false,
+        restoredPauseNotice: false,
+        activeMatches: nextMatches,
       };
     }
 

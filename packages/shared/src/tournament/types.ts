@@ -42,6 +42,7 @@ export interface TournamentFixtureResult {
 export interface TournamentFixture {
   matchId: string;
   matchNumber: number;
+  roundNumber: number;
   round: TournamentFixtureRound;
   label: string;
   teamACode: string | null;

@@ -1,6 +1,17 @@
 import rawPlayers from '../data/players.json';
 import { Player } from './player';
-import { AuctionConfig, Participant, RoomPhase, SetVotingState, TeamRatingResult, TeamRoster } from './protocol';
+import {
+  AuctionConfig,
+  MatchPublicState,
+  Participant,
+  RoomPhase,
+  SetVotingState,
+  TeamRatingResult,
+  TeamRoster,
+  TeamXIWarning,
+} from './protocol';
+import type { RoomTournamentEligibilityResult } from '../tournament/eligibility';
+import type { TournamentState } from '../tournament/types';
 
 const canonicalPlayersList: Player[] = rawPlayers as Player[];
 export const CANONICAL_PLAYER_BY_ID: Map<string, Player> = new Map(canonicalPlayersList.map((p) => [p.id, p]));
@@ -58,6 +69,10 @@ export interface WireRoomState {
   upcomingSets?: string[];
   remainingSetCounts?: Record<string, number>;
   teamRatings?: TeamRatingResult[];
+  teamWarnings?: Record<string, TeamXIWarning>;
+  tournamentEligibility?: RoomTournamentEligibilityResult | null;
+  tournament?: TournamentState | null;
+  activeMatches?: Record<string, MatchPublicState>;
   soldLog: WireSoldLogEntry[];
 }
 

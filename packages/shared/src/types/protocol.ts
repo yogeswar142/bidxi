@@ -1,8 +1,131 @@
 import { Player } from './player';
 import { AuthUserProfile } from './auth';
 import type { WirePlayerRef, WireRoomState } from './wireState';
+import type {
+  BallEvent,
+  BatterInningsStats,
+  BattingTactic,
+  BowlerInningsStats,
+  BowlingPlacement,
+  MatchSimState,
+  OverSummary,
+  PitchType,
+} from '../simulation/types';
+import type {
+  TournamentFixture,
+  TournamentFixtureResult,
+  TournamentFixtureRound,
+  TournamentStanding,
+  TournamentState,
+} from '../tournament/types';
+import type { RoomTournamentEligibilityResult } from '../tournament/eligibility';
 
-export type RoomPhase = 'LOBBY' | 'AUCTION' | 'COMPLETED';
+export type RoomPhase = 'LOBBY' | 'AUCTION' | 'TOURNAMENT' | 'COMPLETED';
+
+export interface TeamXIWarning {
+  blocked: boolean;
+  messages: string[];
+}
+
+export type MatchTurnState = 'XI_PREP' | 'OVER_LOCK' | 'BATTER_LOCK' | 'COMPLETED';
+
+export interface MatchInningsPublicState {
+  inningsNumber: 1 | 2;
+  isSuperOver: boolean;
+  battingTeamCode: string;
+  bowlingTeamCode: string;
+  target: number | null;
+  maxOvers: number;
+  maxWickets: number;
+  maxBowlerOvers: number;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  extras: {
+    wides: number;
+    noBalls: number;
+    byes: number;
+    legByes: number;
+  };
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  activeBowlerId: string | null;
+  lastOverBowlerId: string | null;
+  currentOverLegalBalls: number;
+  currentOverRuns: number;
+  currentOverWickets: number;
+  currentOverExtras: number;
+  freeHitNextBall: boolean;
+  consecutiveDots: number;
+  partnershipRuns: number;
+  partnershipBalls: number;
+  batters: Record<string, BatterInningsStats>;
+  bowlers: Record<string, BowlerInningsStats>;
+  unusedBatterIds: string[];
+  completed: boolean;
+}
+
+export interface MatchPublicState {
+  matchId: string;
+  roundNumber: number;
+  round: TournamentFixtureRound;
+  label: string;
+  teamACode: string;
+  teamBCode: string;
+  turnId: number;
+  turnState: MatchTurnState;
+  phase: MatchSimState['phase'] | 'XI_PREP';
+  isPlayoff: boolean;
+  pitch: PitchType | null;
+  dewSecondInnings: boolean;
+  battingFirstCode: string | null;
+  bowlingFirstCode: string | null;
+  xiPrepEndsAt: number | null;
+  turnEndsAt: number | null;
+  pausedRemainingMs: number | null;
+  xiSubmitted: { teamA: boolean; teamB: boolean };
+  submittedXIs: Record<string, string[]>;
+  battingLocked: boolean;
+  bowlingLocked: boolean;
+  autoPlayVotes: string[];
+  innings1: MatchInningsPublicState | null;
+  innings2: MatchInningsPublicState | null;
+  superOverCount: number;
+  superOver1: MatchInningsPublicState | null;
+  superOver2: MatchInningsPublicState | null;
+  overSummaries: OverSummary[];
+  recentBalls: BallEvent[];
+  result: TournamentFixtureResult | null;
+}
+
+export interface MatchInningsDelta {
+  inningsKey: 'innings1' | 'innings2' | 'superOver1' | 'superOver2';
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  extras: {
+    wides: number;
+    noBalls: number;
+    byes: number;
+    legByes: number;
+  };
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  activeBowlerId: string | null;
+  lastOverBowlerId: string | null;
+  currentOverLegalBalls: number;
+  currentOverRuns: number;
+  currentOverWickets: number;
+  currentOverExtras: number;
+  freeHitNextBall: boolean;
+  consecutiveDots: number;
+  partnershipRuns: number;
+  partnershipBalls: number;
+  updatedBatters: Record<string, BatterInningsStats>;
+  updatedBowlers: Record<string, BowlerInningsStats>;
+  unusedBatterIds: string[];
+  completed: boolean;
+}
 export type ParticipantRole = 'HOST' | 'OWNER' | 'PARTICIPANT' | 'SPECTATOR';
 export type RatingGrade = 'S' | 'A+' | 'A' | 'B' | 'C' | 'D' | 'INC';
 
@@ -112,6 +235,10 @@ export interface RoomState {
   upcomingSets?: string[];
   remainingSetCounts?: Record<string, number>;
   teamRatings?: TeamRatingResult[];
+  teamWarnings?: Record<string, TeamXIWarning>;
+  tournamentEligibility?: RoomTournamentEligibilityResult | null;
+  tournament?: TournamentState | null;
+  activeMatches?: Record<string, MatchPublicState>;
   soldLog: Array<{
     player: Player;
     teamCode: string | null;
@@ -146,7 +273,15 @@ export type ClientMessage =
   | { type: 'END_AUCTION' }
   | { type: 'LEAVE_ROOM' }
   | { type: 'REQUEST_RESYNC' }
-  | { type: 'HEARTBEAT'; clientSentAt?: number };
+  | { type: 'HEARTBEAT'; clientSentAt?: number }
+  | { type: 'START_TOURNAMENT' }
+  | { type: 'SUBMIT_MATCH_XI'; matchId: string; turnId: number; playerIds: string[] }
+  | { type: 'SUBMIT_BATTING_TACTIC'; matchId: string; turnId: number; tactic: BattingTactic; nextBatterId?: string }
+  | { type: 'SUBMIT_BOWLING_PLAN'; matchId: string; turnId: number; bowlerId: string; placement: BowlingPlacement }
+  | { type: 'SUBMIT_NEXT_BATTER'; matchId: string; turnId: number; playerId: string }
+  | { type: 'AUTO_PLAY_MATCH'; matchId: string }
+  | { type: 'PAUSE_TOURNAMENT' }
+  | { type: 'RESUME_TOURNAMENT' };
 
 // Server -> Client messages
 export type ServerMessage =
@@ -216,5 +351,77 @@ export type ServerMessage =
       serverTime?: number;
     } & WirePlayerRef)
   | { type: 'AUCTION_COMPLETED'; summary: any; seq?: number; serverTime?: number }
+  | { type: 'TEAM_XI_WARNING'; teamCode: string; blocked: boolean; messages: string[]; seq?: number; serverTime?: number }
+  | {
+      type: 'TOURNAMENT_STARTED';
+      tournament: TournamentState;
+      activeMatches: Record<string, MatchPublicState>;
+      seq?: number;
+      serverTime?: number;
+    }
+  | {
+      type: 'TOURNAMENT_ROUND_STARTED';
+      roundNumber: number;
+      phase: TournamentState['phase'];
+      activeMatches: Record<string, MatchPublicState>;
+      seq?: number;
+      serverTime?: number;
+    }
+  | { type: 'MATCH_XI_LOCKED'; matchId: string; turnId: number; teamCode: string; xiSubmitted: { teamA: boolean; teamB: boolean }; seq?: number; serverTime?: number }
+  | { type: 'MATCH_STARTED'; matchId: string; match: MatchPublicState; seq?: number; serverTime?: number }
+  | {
+      type: 'MATCH_TURN_LOCKED';
+      matchId: string;
+      turnId: number;
+      side: 'BATTING' | 'BOWLING';
+      teamCode: string;
+      battingLocked: boolean;
+      bowlingLocked: boolean;
+      seq?: number;
+      serverTime?: number;
+    }
+  | {
+      type: 'MATCH_OVER_RESULT';
+      matchId: string;
+      resolvedTurnId: number;
+      nextTurnId: number;
+      turnState: MatchTurnState;
+      phase: MatchPublicState['phase'];
+      turnEndsAt: number | null;
+      battingLocked: boolean;
+      bowlingLocked: boolean;
+      inningsDelta: MatchInningsDelta;
+      newInnings?: {
+        key: 'innings2' | 'superOver1' | 'superOver2';
+        state: MatchInningsPublicState;
+        superOverCount?: number;
+      };
+      overSummary: OverSummary | null;
+      balls: BallEvent[];
+      seq?: number;
+      serverTime?: number;
+    }
+  | { type: 'MATCH_AUTO_PLAY_VOTED'; matchId: string; teamCode: string; autoPlayVotes: string[]; seq?: number; serverTime?: number }
+  | {
+      type: 'TOURNAMENT_MATCH_COMPLETED';
+      matchId: string;
+      result: TournamentFixtureResult;
+      updatedFixtures: TournamentFixture[];
+      standings: TournamentStanding[];
+      phase: TournamentState['phase'];
+      championTeamCode: string | null;
+      runnerUpTeamCode: string | null;
+      autoPlayed: boolean;
+      seq?: number;
+      serverTime?: number;
+    }
+  | { type: 'TOURNAMENT_COMPLETED'; tournament: TournamentState; seq?: number; serverTime?: number }
+  | { type: 'TOURNAMENT_PAUSED'; pausedRemainingByMatch: Record<string, number>; seq?: number; serverTime?: number }
+  | {
+      type: 'TOURNAMENT_RESUMED';
+      turnDeadlinesByMatch: Record<string, { turnEndsAt: number | null; xiPrepEndsAt: number | null }>;
+      seq?: number;
+      serverTime?: number;
+    }
   | { type: 'ROOM_DISCARDED'; reason: string; seq?: number; serverTime?: number }
   | { type: 'ERROR'; message: string; code?: string; serverTime?: number };

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import styles from './HostSettingsModal.module.css';
-import { Player, AuctionSetDefinition, AUCTION_SET_ORDER, AUCTION_SET_MAP } from '@ipl-mock-auction/shared';
+import { Player, AuctionSetDefinition, AUCTION_SET_ORDER, AUCTION_SET_MAP, RoomPhase } from '@ipl-mock-auction/shared';
 import {
   IconArrowRight,
   IconBolt,
@@ -19,7 +19,7 @@ interface HostSettingsModalProps {
   queuedNextSet?: string | null;
   upcomingSets?: string[];
   remainingSetCounts?: Record<string, number>;
-  roomPhase?: 'LOBBY' | 'AUCTION' | 'COMPLETED';
+  roomPhase?: RoomPhase;
   onSelectNextSet: (setCode: string) => void;
   currentLotIndex?: number;
   auctionLots?: Player[];

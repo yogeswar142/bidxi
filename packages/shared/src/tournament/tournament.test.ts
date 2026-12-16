@@ -6,11 +6,13 @@ import {
   buildOptimalLegalXI,
   computeTournamentStandings,
   createTournamentState,
+  evaluateTeamAuctionEligibilityWarning,
   evaluateTournamentRoomEligibility,
   extractMatchFixtureResult,
   generateRoundRobinPairs,
   getNextPlayableFixture,
   getNrrBalls,
+  getRoundPlayableFixtures,
   isTournamentEligibleConfig,
   recordTournamentMatchResult,
   simulateFullMatch,
@@ -170,6 +172,7 @@ describe('Phase 5/6: Shared Tournament Rules, NRR Standings & Scheduler', () => 
         {
           matchId: 'm1',
           matchNumber: 1,
+          roundNumber: 1,
           round: 'LEAGUE',
           label: 'Match 1',
           teamACode: 'CSK',
@@ -253,5 +256,40 @@ describe('Phase 5/6: Shared Tournament Rules, NRR Standings & Scheduler', () => 
     expect(state.championTeamCode).not.toBe(state.runnerUpTeamCode);
     expect(state.fixtures.every((f) => f.status === 'COMPLETED')).toBe(true);
     expect(state.standings.filter((s) => s.qualified)).toHaveLength(4);
+  });
+
+  test('parallel Berger rounds expose team-disjoint round matches and auction warnings flag missing WK / <7 domestic', () => {
+    const tenTeams = ['CSK', 'MI', 'RCB', 'KKR', 'RR', 'SRH', 'GT', 'LSG', 'DC', 'PK'];
+    const tState = createTournamentState({ tournamentId: 't-10', teamCodes: tenTeams });
+    // 10 teams -> 9 league rounds x 5 parallel matches = 45 league + 4 playoffs = 49 fixtures
+    expect(tState.fixtures).toHaveLength(49);
+
+    const round1 = getRoundPlayableFixtures(tState);
+    expect(round1).toHaveLength(5);
+    const teamsInRound1 = new Set<string>();
+    for (const fx of round1) {
+      expect(fx.roundNumber).toBe(1);
+      teamsInRound1.add(fx.teamACode!);
+      teamsInRound1.add(fx.teamBCode!);
+    }
+    expect(teamsInRound1.size).toBe(10);
+
+    // Auction warnings
+    const stdCfg = makeConfig({ minSquadSize: 11, maxSquadSize: 12, maxOverseas: 8 });
+    const pureBats = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'BATTER' && p.subRole !== 'WK');
+    const warnAlmostFull = evaluateTeamAuctionEligibilityWarning(pureBats.slice(0, 10), stdCfg);
+    expect(warnAlmostFull.blocked).toBe(false);
+    expect(warnAlmostFull.messages.length).toBeGreaterThan(0);
+
+    const warnFullNoWk = evaluateTeamAuctionEligibilityWarning(pureBats.slice(0, 12), stdCfg);
+    expect(warnFullNoWk.blocked).toBe(true);
+    expect(warnFullNoWk.messages[0]).toContain('0 wicketkeepers');
+
+    // Blitz config produces zero tournament warnings
+    const blitzCfg = makeConfig({ minSquadSize: 5, maxSquadSize: 5, maxOverseas: 2 });
+    expect(evaluateTeamAuctionEligibilityWarning(pureBats.slice(0, 5), blitzCfg)).toEqual({
+      blocked: false,
+      messages: [],
+    });
   });
 });

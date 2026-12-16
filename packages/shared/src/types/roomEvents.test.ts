@@ -185,4 +185,198 @@ describe('applyRoomServerEvent parity with snapshots', () => {
     expect(state?.currentLot?.player).toEqual(p3);
     expect(state?.setVotingState).toBeNull();
   });
+
+  test('event-only reducer handles tournament lifecycle and slim MATCH_OVER_RESULT deltas', () => {
+    const base: RoomState = {
+      roomId: 'room_t',
+      roomCode: 'XI-TRN1',
+      phase: 'COMPLETED',
+      hostId: 'u1',
+      config: {
+        startingPurseCr: 100,
+        bidTimerSeconds: 15,
+        minSquadSize: 11,
+        maxSquadSize: 18,
+        maxOverseas: 8,
+        bidIncrementLakhs: 20,
+      },
+      participants: {},
+      teamAssignments: { CSK: 'u1', MI: 'u2' },
+      teamRosters: {
+        CSK: { teamCode: 'CSK', purseRemainingLakhs: 1000, players: [] },
+        MI: { teamCode: 'MI', purseRemainingLakhs: 1000, players: [] },
+      },
+      currentLotIndex: 11,
+      soldLog: [],
+    };
+
+    const matchInit: any = {
+      matchId: 't1-M1',
+      roundNumber: 1,
+      round: 'LEAGUE',
+      label: 'Series Match 1',
+      teamACode: 'CSK',
+      teamBCode: 'MI',
+      turnId: 0,
+      turnState: 'XI_PREP',
+      phase: 'XI_PREP',
+      isPlayoff: false,
+      pitch: null,
+      dewSecondInnings: false,
+      battingFirstCode: null,
+      bowlingFirstCode: null,
+      xiPrepEndsAt: 1060000,
+      turnEndsAt: null,
+      pausedRemainingMs: null,
+      xiSubmitted: { teamA: false, teamB: false },
+      submittedXIs: {},
+      battingLocked: false,
+      bowlingLocked: false,
+      autoPlayVotes: [],
+      innings1: null,
+      innings2: null,
+      superOverCount: 0,
+      superOver1: null,
+      superOver2: null,
+      overSummaries: [],
+      recentBalls: [],
+      result: null,
+    };
+
+    let state = applyRoomServerEvent(base, { type: 'TEAM_XI_WARNING', teamCode: 'MI', blocked: false, messages: ['Need 1 WK'] });
+    expect(state?.teamWarnings?.MI.messages).toEqual(['Need 1 WK']);
+
+    state = applyRoomServerEvent(state, {
+      type: 'TOURNAMENT_STARTED',
+      tournament: {
+        tournamentId: 't1',
+        format: 'SERIES_BO3',
+        phase: 'LEAGUE',
+        teamCodes: ['CSK', 'MI'],
+        fixtures: [
+          {
+            matchId: 't1-M1',
+            matchNumber: 1,
+            roundNumber: 1,
+            round: 'LEAGUE',
+            label: 'Series Match 1',
+            teamACode: 'CSK',
+            teamBCode: 'MI',
+            status: 'IN_PROGRESS',
+            result: null,
+          },
+        ],
+        standings: [],
+        championTeamCode: null,
+        runnerUpTeamCode: null,
+      },
+      activeMatches: { 't1-M1': matchInit },
+    });
+    expect(state?.phase).toBe('TOURNAMENT');
+
+    state = applyRoomServerEvent(state, {
+      type: 'MATCH_XI_LOCKED',
+      matchId: 't1-M1',
+      turnId: 0,
+      teamCode: 'CSK',
+      xiSubmitted: { teamA: true, teamB: false },
+    });
+    expect(state?.activeMatches?.['t1-M1'].xiSubmitted).toEqual({ teamA: true, teamB: false });
+
+    const inn1: any = {
+      inningsNumber: 1,
+      isSuperOver: false,
+      battingTeamCode: 'CSK',
+      bowlingTeamCode: 'MI',
+      target: null,
+      maxOvers: 20,
+      maxWickets: 10,
+      maxBowlerOvers: 4,
+      runs: 0,
+      wickets: 0,
+      legalBalls: 0,
+      extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
+      strikerId: 'p1',
+      nonStrikerId: 'p2',
+      activeBowlerId: null,
+      lastOverBowlerId: null,
+      currentOverLegalBalls: 0,
+      currentOverRuns: 0,
+      currentOverWickets: 0,
+      currentOverExtras: 0,
+      freeHitNextBall: false,
+      consecutiveDots: 0,
+      partnershipRuns: 0,
+      partnershipBalls: 0,
+      batters: { p1: { playerId: 'p1', name: 'P1', battingOrder: 1, runs: 0, balls: 0, fours: 0, sixes: 0, isOut: false } },
+      bowlers: {},
+      unusedBatterIds: ['p3'],
+      completed: false,
+    };
+
+    state = applyRoomServerEvent(state, {
+      type: 'MATCH_STARTED',
+      matchId: 't1-M1',
+      match: {
+        ...matchInit,
+        turnId: 1,
+        turnState: 'OVER_LOCK',
+        phase: 'FIRST_INNINGS',
+        pitch: 'BALANCED',
+        battingFirstCode: 'CSK',
+        bowlingFirstCode: 'MI',
+        xiPrepEndsAt: null,
+        turnEndsAt: 1015000,
+        xiSubmitted: { teamA: true, teamB: true },
+        innings1: inn1,
+      },
+    });
+
+    state = applyRoomServerEvent(state, {
+      type: 'MATCH_OVER_RESULT',
+      matchId: 't1-M1',
+      resolvedTurnId: 1,
+      nextTurnId: 2,
+      turnState: 'OVER_LOCK',
+      phase: 'FIRST_INNINGS',
+      turnEndsAt: 1030000,
+      battingLocked: false,
+      bowlingLocked: false,
+      inningsDelta: {
+        inningsKey: 'innings1',
+        runs: 12,
+        wickets: 0,
+        legalBalls: 6,
+        extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
+        strikerId: 'p2',
+        nonStrikerId: 'p1',
+        activeBowlerId: null,
+        lastOverBowlerId: 'b1',
+        currentOverLegalBalls: 0,
+        currentOverRuns: 0,
+        currentOverWickets: 0,
+        currentOverExtras: 0,
+        freeHitNextBall: false,
+        consecutiveDots: 1,
+        partnershipRuns: 12,
+        partnershipBalls: 6,
+        updatedBatters: {
+          p1: { playerId: 'p1', name: 'P1', battingOrder: 1, runs: 8, balls: 4, fours: 2, sixes: 0, isOut: false },
+        },
+        updatedBowlers: {
+          b1: { playerId: 'b1', name: 'B1', bowlingKind: 'PACE', legalBalls: 6, runsConceded: 12, wickets: 0, maidens: 0, dots: 1, wides: 0, noBalls: 0, foursConceded: 2, sixesConceded: 0 },
+        },
+        unusedBatterIds: ['p3'],
+        completed: false,
+      },
+      overSummary: null,
+      balls: [],
+    });
+
+    const m = state?.activeMatches?.['t1-M1'];
+    expect(m?.turnId).toBe(2);
+    expect(m?.innings1?.runs).toBe(12);
+    expect(m?.innings1?.batters.p1.runs).toBe(8);
+    expect(m?.innings1?.bowlers.b1.runsConceded).toBe(12);
+  });
 });

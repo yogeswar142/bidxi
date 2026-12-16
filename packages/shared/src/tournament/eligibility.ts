@@ -1,5 +1,6 @@
-import { canFormLegalXI } from '../simulation/attributes';
-import { AuctionConfig, RoomState } from '../types/protocol';
+import { Player } from '../types/player';
+import { canFormLegalXI, isPlayerWicketKeeper } from '../simulation/attributes';
+import { AuctionConfig, RoomState, TeamXIWarning } from '../types/protocol';
 import {
   TOURNAMENT_MAX_OVERSEAS_XI,
   TOURNAMENT_MIN_SQUAD_SIZE,
@@ -20,6 +21,49 @@ export interface RoomTournamentEligibilityResult {
   reasons: string[];
   eligibleTeams: string[];
   ineligibleTeams: IneligibleTeamDetail[];
+}
+
+/**
+ * Computes mid-auction XI eligibility warnings for a team so managers are alerted
+ * before filling their squad if they risk lacking a keeper or enough domestic players.
+ */
+export function evaluateTeamAuctionEligibilityWarning(
+  players: ReadonlyArray<Player>,
+  config: AuctionConfig,
+  maxOverseasXI = TOURNAMENT_MAX_OVERSEAS_XI
+): TeamXIWarning {
+  if (!isTournamentEligibleConfig(config).eligible || players.length === 0) {
+    return { blocked: false, messages: [] };
+  }
+
+  const messages: string[] = [];
+  let blocked = false;
+  const maxSquad = Math.max(config.minSquadSize, config.maxSquadSize);
+  const remainingSlots = Math.max(0, maxSquad - players.length);
+  const wkCount = players.filter((p) => isPlayerWicketKeeper(p)).length;
+  const domesticCount = players.filter((p) => !p.isOverseas).length;
+  const minDomesticNeeded = Math.max(0, 11 - maxOverseasXI);
+
+  if (wkCount === 0) {
+    if (remainingSlots === 0) {
+      blocked = true;
+      messages.push('Squad full with 0 wicketkeepers — ineligible for Tournament (min 1 WK required).');
+    } else if (players.length >= config.minSquadSize || remainingSlots <= 3) {
+      messages.push(`Need at least 1 wicketkeeper for Tournament (${remainingSlots} slot${remainingSlots === 1 ? '' : 's'} left).`);
+    }
+  }
+
+  const domesticShortfall = minDomesticNeeded - domesticCount;
+  if (domesticShortfall > remainingSlots) {
+    blocked = true;
+    messages.push(
+      `Only ${domesticCount} domestic players signed (${minDomesticNeeded} needed for max ${maxOverseasXI} overseas XI) — ineligible for Tournament.`
+    );
+  } else if (domesticShortfall > 0 && remainingSlots <= domesticShortfall + 1) {
+    messages.push(`Need ${domesticShortfall} more domestic player${domesticShortfall === 1 ? '' : 's'} for a legal Tournament XI.`);
+  }
+
+  return { blocked, messages };
 }
 
 /**
