@@ -211,6 +211,18 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     }
   }, [selectedMatch?.matchId]);
 
+  const lastAutoFocusedTossKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!myOwnLiveMatch || myOwnLiveMatch.turnState !== 'TOSS') return;
+    const tossKey = `${myOwnLiveMatch.matchId}:${myOwnLiveMatch.turnId}`;
+    if (lastAutoFocusedTossKeyRef.current !== tossKey) {
+      lastAutoFocusedTossKeyRef.current = tossKey;
+      setSelectedMatchId(myOwnLiveMatch.matchId);
+      setActiveTab('MATCH');
+    }
+  }, [myOwnLiveMatch]);
+
   const myMatchSide: 'teamA' | 'teamB' | null = useMemo(() => {
     if (!selectedMatch || !myTeamCode) return null;
     if (selectedMatch.teamACode === myTeamCode) return 'teamA';
@@ -853,6 +865,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
             setSelectedTossDecision(d);
           }}
           onLockDecision={handleSubmitTossDecision}
+          isSubmitting={isTossSubmitting}
           disabled={!wsConnected || Boolean(roomState.isPaused) || isTossSubmitting}
           disabledReason={tossDisabledReason}
         />

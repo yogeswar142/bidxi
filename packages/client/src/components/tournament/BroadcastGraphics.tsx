@@ -18,6 +18,7 @@ interface TossCardProps {
   selectedDecision: MatchTossDecision;
   onSelectDecision: (decision: MatchTossDecision) => void;
   onLockDecision: () => void;
+  isSubmitting?: boolean;
   disabled?: boolean;
   disabledReason?: string | null;
 }
@@ -29,6 +30,7 @@ export const TossBroadcastCard: React.FC<TossCardProps> = ({
   selectedDecision,
   onSelectDecision,
   onLockDecision,
+  isSubmitting = false,
   disabled = false,
   disabledReason,
 }) => {
@@ -134,7 +136,9 @@ export const TossBroadcastCard: React.FC<TossCardProps> = ({
               disabled={disabled}
               onClick={onLockDecision}
             >
-              {`LOCK TOSS: ${tossWinner} WILL ${selectedDecision === 'BAT' ? 'BAT FIRST' : 'BOWL FIRST'}`}
+              {isSubmitting
+                ? 'LOCKING TOSS…'
+                : `LOCK TOSS: ${tossWinner} WILL ${selectedDecision === 'BAT' ? 'BAT FIRST' : 'BOWL FIRST'}`}
             </button>
           </>
         ) : (

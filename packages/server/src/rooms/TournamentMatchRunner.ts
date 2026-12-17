@@ -418,6 +418,13 @@ export class TournamentMatchRunner {
     }
 
     if (m.turnState !== 'TOSS' || turnId !== m.turnId || m.tossDecision !== null) {
+      if (m.turnState !== 'TOSS' || m.tossDecision !== null) {
+        this.callbacks.sendToUser(userId, {
+          type: 'ERROR',
+          code: 'TOSS_ALREADY_DECIDED',
+          message: 'Toss has already concluded — match play has started.',
+        });
+      }
       return;
     }
 
@@ -701,7 +708,11 @@ export class TournamentMatchRunner {
 
   private getDefaultDurationMs(turnState: MatchTurnState): number {
     if (turnState === 'XI_PREP') return Math.max(10, this.timing.xiPrepSeconds * 1000);
-    if (turnState === 'TOSS') return Math.max(10, this.timing.matchTurnSeconds * 1000);
+    if (turnState === 'TOSS') {
+      return this.timing.matchTurnSeconds >= 10
+        ? Math.max(30_000, this.timing.matchTurnSeconds * 1000)
+        : Math.max(10, this.timing.matchTurnSeconds * 1000);
+    }
     if (turnState === 'BATTER_LOCK') return Math.max(10, this.timing.nextBatterSeconds * 1000);
     return Math.max(10, this.timing.matchTurnSeconds * 1000);
   }

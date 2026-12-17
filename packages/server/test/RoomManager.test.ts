@@ -1744,11 +1744,21 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       capB.ws!.send({ type: 'SUBMIT_MATCH_XI', matchId: m1.matchId, turnId: 0, playerIds: squads[capB.teamCode].map((p) => p.id) });
       const tossEvtA = await expectMsg(capA.ws!, (m) => m.type === 'MATCH_TOSS_READY' && m.matchId === m1.matchId, 'MATCH_TOSS_READY_A');
       await expectMsg(capB.ws!, (m) => m.type === 'MATCH_TOSS_READY' && m.matchId === m1.matchId, 'MATCH_TOSS_READY_B');
+      assert.ok((tossEvtA.match.turnEndsAt - Date.now()) >= 25_000, 'Toss window should give ~30s decision time');
       const tossCap = tossEvtA.match.tossWinnerCode === capA.teamCode ? capA : capB;
-      tossCap.ws!.send({ type: 'SUBMIT_TOSS_DECISION', matchId: m1.matchId, turnId: 1, decision: 'BAT' });
+      const otherCap = tossCap.teamCode === capA.teamCode ? capB : capA;
+      // Verify non-toss winner cannot submit toss decision -> server rejects NOT_TOSS_WINNER
+      otherCap.ws!.send({ type: 'SUBMIT_TOSS_DECISION', matchId: m1.matchId, turnId: 1, decision: 'BAT' });
+      const tossErr = await expectMsg(otherCap.ws!, (m) => m.type === 'ERROR', 'NOT_TOSS_WINNER_ERR');
+      assert.equal(tossErr.code, 'NOT_TOSS_WINNER');
+      // Toss winner chooses BOWL -> opponent must bat first!
+      tossCap.ws!.send({ type: 'SUBMIT_TOSS_DECISION', matchId: m1.matchId, turnId: 1, decision: 'BOWL' });
 
-      await expectMsg(capA.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_A');
+      const startedA = await expectMsg(capA.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_A');
       await expectMsg(capB.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_B');
+      assert.equal(startedA.match.tossDecision, 'BOWL');
+      assert.equal(startedA.match.battingFirstCode, otherCap.teamCode);
+      assert.equal(startedA.match.bowlingFirstCode, tossCap.teamCode);
       syncCaptain(capA);
       syncCaptain(capB);
       // Re-pull latest state via JSON wire snapshot just like a reconnecting browser
