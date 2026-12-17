@@ -13,6 +13,7 @@ import {
   autoSelectBowler,
   createMatchSimulation,
   getActiveInnings,
+  getEligibleBowlers,
   simulateFullMatch,
   simulateOverSegment,
   startSecondInnings,
@@ -105,7 +106,7 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
     expect(simNoBowl.result).not.toBeNull();
   });
 
-  test('bowler 4-over cap enforced and back-to-back overs by the same bowler are allowed', () => {
+  test('bowler consecutive overs and >4-over cap are both rejected by engine and getEligibleBowlers', () => {
     const state = createMatchSimulation({
       matchId: 'bowler-cap-test',
       seed: 'bowler-cap-seed',
@@ -114,34 +115,127 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
       battingFirstCode: 'CSK',
     });
 
-    const openerBowler = autoSelectBowler(state, state.innings1);
+    const eligibleBefore = getEligibleBowlers(state, state.innings1);
+    const bowler1 = eligibleBefore[0];
+    const bowler2 = eligibleBefore[1];
 
-    // Bowl overs 1, 2, 3, and 4 back-to-back with the exact same bowler (allowed rule!)
-    for (let over = 1; over <= 4; over++) {
-      let step = simulateOverSegment(state, {
+    // Bowler 1 bowls Over 1
+    let step = simulateOverSegment(state, {
+      tactic: 'Defend',
+      bowlerId: bowler1.id,
+      placement: 'Defending',
+    });
+    while (step.needsNextBatter && !step.inningsCompleted) {
+      step = simulateOverSegment(state, {
         tactic: 'Defend',
-        bowlerId: openerBowler.id,
+        bowlerId: bowler1.id,
         placement: 'Defending',
+        nextBatterId: state.innings1.unusedBatterIds[0],
       });
-      while (step.needsNextBatter && !step.inningsCompleted) {
-        step = simulateOverSegment(state, {
+    }
+    expect(state.innings1.bowlers[bowler1.id].legalBalls).toBe(6);
+
+    // Consecutive over by Bowler 1 MUST be excluded from getEligibleBowlers and rejected by engine!
+    expect(getEligibleBowlers(state, state.innings1).some((b) => b.id === bowler1.id)).toBe(false);
+    expect(() =>
+      simulateOverSegment(state, {
+        tactic: 'Drive',
+        bowlerId: bowler1.id,
+        placement: 'Balanced',
+      })
+    ).toThrow(/cannot bowl consecutive overs/i);
+
+    // Alternate bowler1 and bowler2 across overs 2..8 so bowler1 reaches 4 overs total
+    for (let over = 2; over <= 8; over++) {
+      const currentBowlerId = over % 2 === 0 ? bowler2.id : bowler1.id;
+      let seg = simulateOverSegment(state, {
+        tactic: 'Defend',
+        bowlerId: currentBowlerId,
+        placement: 'Defending',
+        nextBatterId: !state.innings1.strikerId || !state.innings1.nonStrikerId ? state.innings1.unusedBatterIds[0] : undefined,
+      });
+      while (seg.needsNextBatter && !seg.inningsCompleted) {
+        seg = simulateOverSegment(state, {
           tactic: 'Defend',
-          bowlerId: openerBowler.id,
+          bowlerId: currentBowlerId,
           placement: 'Defending',
           nextBatterId: state.innings1.unusedBatterIds[0],
         });
       }
-      expect(state.innings1.bowlers[openerBowler.id].legalBalls).toBe(over * 6);
     }
+    expect(state.innings1.bowlers[bowler1.id].legalBalls).toBe(24);
+    expect(state.innings1.lastOverBowlerId).toBe(bowler2.id);
 
-    // 5th over by the same bowler MUST throw!
+    // Bowler 1 has already bowled 4 overs — even non-consecutively on Over 9, engine MUST reject 5th over!
+    expect(getEligibleBowlers(state, state.innings1).some((b) => b.id === bowler1.id)).toBe(false);
     expect(() =>
       simulateOverSegment(state, {
         tactic: 'Drive',
-        bowlerId: openerBowler.id,
+        bowlerId: bowler1.id,
         placement: 'Balanced',
       })
     ).toThrow(/already bowled maximum 4 overs/i);
+  });
+
+  test('XI with 0 or <5 bowlers finishes 20 overs with zero consecutive overs, <=4 overs per bowler, real fielder names, and full accounting', () => {
+    const keepers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'WICKET_KEEPER');
+    const pureBats = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'BATTER' && p.subRole !== 'WK');
+    const bowlers = CANONICAL_PLAYERS.filter((p) => !p.isOverseas && p.role === 'BOWLER');
+
+    const zeroBowlerTeam = {
+      teamCode: 'ZRO',
+      xi: buildOptimalLegalXI([keepers[0], ...pureBats.slice(0, 10)]),
+    };
+    const twoBowlerTeam = {
+      teamCode: 'TWO',
+      xi: buildOptimalLegalXI([keepers[1], ...pureBats.slice(10, 18), bowlers[0], bowlers[1]]),
+    };
+
+    for (const [idx, teamA] of [zeroBowlerTeam, twoBowlerTeam].entries()) {
+      const sim = simulateFullMatch({
+        matchId: `sub5-${idx}`,
+        seed: `sub5-seed-${idx}`,
+        teamA,
+        teamB: xiB,
+        battingFirstCode: 'MI',
+      });
+      expect(sim.phase).toBe('COMPLETED');
+      expect(sim.innings1.legalBalls).toBeLessThanOrEqual(120);
+      expect(sim.innings2?.battingTeamCode).toBe(sim.innings1.bowlingTeamCode);
+      expect(sim.innings2?.bowlingTeamCode).toBe(sim.innings1.battingTeamCode);
+
+      for (const inn of [sim.innings1, sim.innings2!]) {
+        const sumBatRuns = Object.values(inn.batters).reduce((s, b) => s + b.runs, 0);
+        const sumBatBalls = Object.values(inn.batters).reduce((s, b) => s + b.balls, 0);
+        const totalExtras = inn.extras.wides + inn.extras.noBalls + inn.extras.byes + inn.extras.legByes;
+        expect(inn.runs).toBe(sumBatRuns + totalExtras);
+        expect(sumBatBalls).toBe(inn.legalBalls + inn.extras.noBalls);
+
+        const sumBowlBalls = Object.values(inn.bowlers).reduce((s, b) => s + b.legalBalls, 0);
+        const sumBowlRuns = Object.values(inn.bowlers).reduce((s, b) => s + b.runsConceded, 0);
+        expect(sumBowlBalls).toBe(inn.legalBalls);
+        expect(sumBowlRuns).toBe(inn.runs - inn.extras.byes - inn.extras.legByes);
+
+        for (const bw of Object.values(inn.bowlers)) {
+          expect(bw.legalBalls).toBeLessThanOrEqual(24);
+        }
+        for (const bt of Object.values(inn.batters)) {
+          if (bt.isOut) {
+            expect(bt.dismissalText).not.toMatch(/^c field\b/i);
+          }
+        }
+      }
+
+      // Verify overSummaries never have consecutive bowlers in the same innings or over 0
+      const inn1Overs = sim.overSummaries.filter((o) => o.innings === 1 && !o.isSuperOver);
+      const inn2Overs = sim.overSummaries.filter((o) => o.innings === 2 && !o.isSuperOver);
+      for (const list of [inn1Overs, inn2Overs]) {
+        for (let i = 0; i < list.length; i++) {
+          expect(list[i].overNumber).toBe(i + 1);
+          if (i > 0) expect(list[i].bowlerId).not.toBe(list[i - 1].bowlerId);
+        }
+      }
+    }
   });
 
   test('mid-over wicket pauses for Next Batter choice and resumes remainder of the over seamlessly', () => {
@@ -361,6 +455,76 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
 
     expect(st.phase).toBe('COMPLETED');
     expect(st.result?.isSuperOverTieBreaker).toBe(true);
+  });
+
+  test('double Super Over in playoff swaps batting order properly and chase on wide at 0.0 avoids Over 0', () => {
+    const { createInningsState, advanceMatchAfterInningsComplete } = require('./engine');
+    const st: MatchSimState = createMatchSimulation({
+      matchId: 'playoff-double-so',
+      seed: 'playoff-so-seed',
+      teamA: xiA,
+      teamB: xiB,
+      battingFirstCode: 'CSK',
+      isPlayoff: true,
+    });
+    st.innings1.runs = 150;
+    st.innings1.legalBalls = 120;
+    st.innings1.completed = true;
+    st.innings2 = createInningsState({
+      inningsNumber: 2,
+      isSuperOver: false,
+      battingTeam: xiB,
+      bowlingTeam: xiA,
+      target: 151,
+    });
+    st.innings2!.runs = 150;
+    st.innings2!.legalBalls = 120;
+    st.innings2!.completed = true;
+    st.phase = 'SECOND_INNINGS';
+
+    // Tie 1 -> Super Over 1 starts with 2nd innings batting team (MI) batting first
+    advanceMatchAfterInningsComplete(st);
+    expect(st.superOverCount).toBe(1);
+    expect(st.superOver1?.battingTeamCode).toBe('MI');
+    startSecondInnings(st);
+    st.superOver1!.runs = 10;
+    st.superOver1!.legalBalls = 6;
+    st.superOver1!.completed = true;
+    advanceMatchAfterInningsComplete(st);
+    expect(st.superOver2?.battingTeamCode).toBe('CSK');
+
+    // Playoff Super Over 1 ties at 10-10 -> Super Over 2 swaps order: CSK (who batted 2nd in SO1) bats first!
+    st.superOver2!.runs = 10;
+    st.superOver2!.legalBalls = 6;
+    st.superOver2!.completed = true;
+    advanceMatchAfterInningsComplete(st);
+    expect(st.superOverCount).toBe(2);
+    expect(st.phase).toBe('SUPER_OVER_PREP');
+    expect(st.superOver1?.battingTeamCode).toBe('CSK');
+
+    // Target 1 won immediately before first legal delivery produces overNumber >= 1
+    const edgeChase: MatchSimState = createMatchSimulation({
+      matchId: 'target-1-edge',
+      seed: 'target-1-edge',
+      teamA: xiA,
+      teamB: xiB,
+      battingFirstCode: 'CSK',
+    });
+    edgeChase.innings1.runs = 0;
+    edgeChase.innings1.wickets = 10;
+    edgeChase.innings1.completed = true;
+    edgeChase.phase = 'FIRST_INNINGS';
+    advanceMatchAfterInningsComplete(edgeChase);
+    startSecondInnings(edgeChase);
+    const bId = autoSelectBowler(edgeChase, edgeChase.innings2!).id;
+    let guard = 0;
+    while ((edgeChase.phase as string) !== 'COMPLETED' && guard++ < 5) {
+      simulateOverSegment(edgeChase, { tactic: 'Drive', bowlerId: bId, placement: 'Balanced' });
+    }
+    expect(edgeChase.phase).toBe('COMPLETED');
+    for (const ov of edgeChase.overSummaries) {
+      expect(ov.overNumber).toBeGreaterThanOrEqual(1);
+    }
   });
 
   test('commentary catalog has >= 15 templates per event kind and obeys no-repeat window', () => {

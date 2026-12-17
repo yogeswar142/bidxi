@@ -393,5 +393,113 @@ describe('applyRoomServerEvent parity with snapshots', () => {
     });
     expect(state?.activeMatches?.['t1-M1'].revealEndsAt).toBe(1011000);
     expect(state?.activeMatches?.['t1-M1'].turnEndsAt).toBe(1035000);
+
+    // Mid-over wicket preserves earlier balls of the same over across segments and updates revealBallCount
+    state = applyRoomServerEvent(state, {
+      type: 'MATCH_OVER_RESULT',
+      matchId: 't1-M1',
+      resolvedTurnId: 2,
+      nextTurnId: 3,
+      turnState: 'BATTER_LOCK',
+      phase: 'FIRST_INNINGS',
+      turnEndsAt: 1050000,
+      revealEndsAt: 1042200,
+      revealBallCount: 2,
+      battingLocked: false,
+      bowlingLocked: false,
+      inningsDelta: {
+        inningsKey: 'innings1',
+        runs: 16,
+        wickets: 1,
+        legalBalls: 8,
+        extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
+        strikerId: null,
+        nonStrikerId: 'p2',
+        activeBowlerId: 'b2',
+        lastOverBowlerId: 'b1',
+        currentOverLegalBalls: 2,
+        currentOverRuns: 4,
+        currentOverWickets: 1,
+        currentOverExtras: 0,
+        freeHitNextBall: false,
+        consecutiveDots: 1,
+        partnershipRuns: 0,
+        partnershipBalls: 0,
+        updatedBatters: {},
+        updatedBowlers: {},
+        unusedBatterIds: ['p3'],
+        completed: false,
+      },
+      overSummary: null,
+      balls: [
+        {
+          seq: 7, innings: 1, isSuperOver: false, over: 2, ballInOver: 1,
+          strikerId: 'p2', nonStrikerId: 'p1', bowlerId: 'b2',
+          tactic: 'Drive', placement: 'Balanced', phase: 'POWERPLAY',
+          runsBat: 4, runsExtra: 0, runsTotal: 4, extraType: 'NONE',
+          isLegalDelivery: true, isFreeHit: false, isBoundary: true, isSix: false, isWicket: false,
+          scoreAfter: 16, wicketsAfter: 0, legalBallsAfter: 7, eventKind: 'FOUR', commentary: 'Four',
+        },
+        {
+          seq: 8, innings: 1, isSuperOver: false, over: 2, ballInOver: 2,
+          strikerId: 'p2', nonStrikerId: 'p1', bowlerId: 'b2',
+          tactic: 'Drive', placement: 'Balanced', phase: 'POWERPLAY',
+          runsBat: 0, runsExtra: 0, runsTotal: 0, extraType: 'NONE',
+          isLegalDelivery: true, isFreeHit: false, isBoundary: false, isSix: false, isWicket: true,
+          dismissalType: 'BOWLED', dismissedBatterId: 'p2',
+          scoreAfter: 16, wicketsAfter: 1, legalBallsAfter: 8, eventKind: 'WICKET_BOWLED', commentary: 'Bowled',
+        },
+      ],
+    });
+    state = applyRoomServerEvent(state, {
+      type: 'MATCH_OVER_RESULT',
+      matchId: 't1-M1',
+      resolvedTurnId: 3,
+      nextTurnId: 4,
+      turnState: 'OVER_LOCK',
+      phase: 'FIRST_INNINGS',
+      turnEndsAt: 1065000,
+      revealEndsAt: 1054400,
+      revealBallCount: 1,
+      battingLocked: false,
+      bowlingLocked: false,
+      inningsDelta: {
+        inningsKey: 'innings1',
+        runs: 17,
+        wickets: 1,
+        legalBalls: 9,
+        extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
+        strikerId: 'p1',
+        nonStrikerId: 'p3',
+        activeBowlerId: 'b2',
+        lastOverBowlerId: 'b1',
+        currentOverLegalBalls: 3,
+        currentOverRuns: 5,
+        currentOverWickets: 1,
+        currentOverExtras: 0,
+        freeHitNextBall: false,
+        consecutiveDots: 0,
+        partnershipRuns: 1,
+        partnershipBalls: 1,
+        updatedBatters: {},
+        updatedBowlers: {},
+        unusedBatterIds: [],
+        completed: false,
+      },
+      overSummary: null,
+      balls: [
+        {
+          seq: 9, innings: 1, isSuperOver: false, over: 2, ballInOver: 3,
+          strikerId: 'p3', nonStrikerId: 'p1', bowlerId: 'b2',
+          tactic: 'Drive', placement: 'Balanced', phase: 'POWERPLAY',
+          runsBat: 1, runsExtra: 0, runsTotal: 1, extraType: 'NONE',
+          isLegalDelivery: true, isFreeHit: false, isBoundary: false, isSix: false, isWicket: false,
+          scoreAfter: 17, wicketsAfter: 1, legalBallsAfter: 9, eventKind: 'ONE', commentary: 'One',
+        },
+      ],
+    });
+    expect(state?.activeMatches?.['t1-M1'].recentBalls).toHaveLength(3);
+    expect(state?.activeMatches?.['t1-M1'].recentBalls.map((b) => b.seq)).toEqual([7, 8, 9]);
+    expect(state?.activeMatches?.['t1-M1'].revealBallCount).toBe(1);
   });
 });

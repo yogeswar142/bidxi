@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import styles from './TournamentStage.module.css';
+import styles from './tournament/TournamentUI.module.css';
 import {
-  BallEvent,
   BattingTactic,
   BowlingPlacement,
   CANONICAL_PLAYER_BY_ID,
-  MatchInningsPublicState,
   MatchPublicState,
   Player,
   RoomState,
@@ -13,6 +11,7 @@ import {
   TOURNAMENT_MIN_WK_XI,
   TOURNAMENT_XI_SIZE,
   buildOptimalLegalXI,
+  getEligibleBowlersForInnings,
   isPlayerWicketKeeper,
   toSimPlayer,
   validateMatchXI,
@@ -21,90 +20,45 @@ import { AuthenticatedUser } from '../discord/sdk';
 import { RoomClient } from '../ws/roomClient';
 import {
   IconAlert,
-  IconBat,
   IconBolt,
   IconCheck,
   IconChevronDown,
   IconChevronUp,
   IconClock,
   IconClose,
-  IconFlame,
   IconGloves,
   IconHome,
-  IconList,
   IconLock,
   IconPause,
   IconPlane,
   IconPlay,
   IconShield,
-  IconTarget,
   IconTrophy,
 } from './icons/BidIcons';
+import { BroadcastScoreBug } from './tournament/BroadcastScoreBug';
+import { ShotJoystickController } from './tournament/ShotJoystickController';
+import { BowlingConsole } from './tournament/BowlingConsole';
+import {
+  InningsBreakBroadcastCard,
+  MatchResultBroadcastCard,
+  TossBroadcastCard,
+} from './tournament/BroadcastGraphics';
+import {
+  FixturesScrollView,
+  ScorecardScrollView,
+  StandingsScrollView,
+} from './tournament/TournamentScrollViews';
+import { TeamCrest } from './tournament/TeamCrest';
+import {
+  BOWLING_PLANS_META,
+  formatPlayerRoleStyle,
+  resolveAuthoritativeInnings,
+  resolveRevealTargetInnings,
+} from './tournament/tournamentFormatters';
 
 type TournamentTab = 'MATCH' | 'SCORECARD' | 'STANDINGS' | 'FIXTURES';
 
-function formatStandingNrr(nrr: number): string {
-  const formatted = nrr.toFixed(3);
-  return nrr > 0 ? `+${formatted}` : formatted;
-}
-
-function formatTeamScoreSummary(score: { runs: number; wickets: number; legalBalls: number; maxOvers: number }): string {
-  const ov = Math.floor(score.legalBalls / 6);
-  const rem = score.legalBalls % 6;
-  return `${score.runs}/${score.wickets} (${ov}.${rem})`;
-}
-
 const REVEAL_MS_PER_BALL = 1100;
-
-const BATTING_TACTICS: Array<{ id: BattingTactic; label: string; hint: string }> = [
-  { id: 'Drive', label: 'DRIVE', hint: 'Clean timing · Singles & fours' },
-  { id: 'Loft', label: 'LOFT', hint: 'Calculated aerial · Four/six push' },
-  { id: 'Slog', label: 'SLOG', hint: 'Max power · High boundary & risk' },
-  { id: 'Defend', label: 'DEFEND', hint: 'Guard wicket · Safe strike rotation' },
-];
-
-const BOWLING_PLANS: Array<{ id: BowlingPlacement; label: string; hint: string }> = [
-  { id: 'Attacking', label: 'ATTACK', hint: 'Aggressive rings · Hunt wickets' },
-  { id: 'Balanced', label: 'BALANCED', hint: 'Standard spread · Control & strike' },
-  { id: 'Defending', label: 'CONTAIN', hint: 'Deep fence · Save boundaries' },
-];
-
-function formatOversText(legalBalls: number): string {
-  const ov = Math.floor(legalBalls / 6);
-  const rem = legalBalls % 6;
-  return `${ov}.${rem}`;
-}
-
-function formatBallChip(b: BallEvent): { label: string; tone: 'dot' | 'run' | 'four' | 'six' | 'wicket' | 'extra' } {
-  if (b.isWicket) return { label: 'W', tone: 'wicket' };
-  if (b.extraType === 'WIDE') return { label: b.runsTotal > 1 ? `${b.runsTotal}Wd` : 'Wd', tone: 'extra' };
-  if (b.extraType === 'NO_BALL') return { label: b.runsTotal > 1 ? `${b.runsTotal}Nb` : 'Nb', tone: 'extra' };
-  if (b.extraType === 'BYE') return { label: `${b.runsTotal}B`, tone: 'extra' };
-  if (b.extraType === 'LEG_BYE') return { label: `${b.runsTotal}Lb`, tone: 'extra' };
-  if (b.isSix) return { label: '6', tone: 'six' };
-  if (b.isBoundary) return { label: '4', tone: 'four' };
-  if (b.runsTotal === 0) return { label: '0', tone: 'dot' };
-  return { label: String(b.runsTotal), tone: 'run' };
-}
-
-function resolveAuthoritativeInnings(m: MatchPublicState): MatchInningsPublicState | null {
-  if (m.phase === 'SUPER_OVER_SECOND') return m.superOver2 ?? m.superOver1 ?? m.innings2 ?? m.innings1;
-  if (m.phase === 'SUPER_OVER_FIRST' || m.phase === 'SUPER_OVER_PREP') return m.superOver1 ?? m.innings2 ?? m.innings1;
-  if (m.phase === 'SECOND_INNINGS' || m.phase === 'INNINGS_BREAK') return m.innings2 ?? m.innings1;
-  if (m.phase === 'COMPLETED') return m.superOver2 ?? m.superOver1 ?? m.innings2 ?? m.innings1;
-  return m.innings1;
-}
-
-function resolveRevealTargetInnings(m: MatchPublicState, balls: BallEvent[]): MatchInningsPublicState | null {
-  const first = balls[0];
-  if (first) {
-    if (first.isSuperOver) {
-      return first.innings === 1 ? m.superOver1 : m.superOver2;
-    }
-    return first.innings === 1 ? m.innings1 : m.innings2;
-  }
-  return resolveAuthoritativeInnings(m);
-}
 
 interface TournamentStageProps {
   user: AuthenticatedUser | null;
@@ -113,6 +67,7 @@ interface TournamentStageProps {
   wsConnected: boolean;
   serverError?: { message: string; code?: string; at: number } | null;
   onClearServerError?: () => void;
+  onOpenSquadPitch?: () => void;
   onReturnHome: () => void;
 }
 
@@ -163,6 +118,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   wsConnected,
   serverError,
   onClearServerError,
+  onOpenSquadPitch,
   onReturnHome,
 }) => {
   const myTeamCode = user?.id ? roomState.participants[user.id]?.teamCode ?? null : null;
@@ -177,21 +133,28 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   const [activeTab, setActiveTab] = useState<TournamentTab>(() =>
     roomState.phase === 'COMPLETED' ? 'FIXTURES' : 'MATCH'
   );
+  const [xiMobileView, setXiMobileView] = useState<'XI' | 'BENCH'>('XI');
+  const [dismissedTossIds, setDismissedTossIds] = useState<Record<string, boolean>>({});
+  const [dismissedBreakIds, setDismissedBreakIds] = useState<Record<string, boolean>>({});
   const [autoPlayDeclineNotice, setAutoPlayDeclineNotice] = useState<string | null>(null);
   const prevAutoPlayTrackRef = useRef<{ matchId: string; hadMyVote: boolean } | null>(null);
+
+  const myOwnLiveMatch = useMemo(() => {
+    if (!myTeamCode) return null;
+    return (
+      activeMatchesList.find(
+        (m) => m.teamACode === myTeamCode || m.teamBCode === myTeamCode
+      ) ?? null
+    );
+  }, [activeMatchesList, myTeamCode]);
 
   const selectedMatch: MatchPublicState | null = useMemo(() => {
     if (selectedMatchId && roomState.activeMatches?.[selectedMatchId]) {
       return roomState.activeMatches[selectedMatchId];
     }
-    if (myTeamCode) {
-      const own = activeMatchesList.find(
-        (m) => m.teamACode === myTeamCode || m.teamBCode === myTeamCode
-      );
-      if (own) return own;
-    }
+    if (myOwnLiveMatch) return myOwnLiveMatch;
     return activeMatchesList[0] ?? null;
-  }, [selectedMatchId, roomState.activeMatches, activeMatchesList, myTeamCode]);
+  }, [selectedMatchId, roomState.activeMatches, myOwnLiveMatch, activeMatchesList]);
 
   const myMatchSide: 'teamA' | 'teamB' | null = useMemo(() => {
     if (!selectedMatch || !myTeamCode) return null;
@@ -206,7 +169,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     return myMatchSide === 'teamA' ? selectedMatch.teamBCode : selectedMatch.teamACode;
   }, [selectedMatch, myMatchSide]);
 
-  // Detect opponent declining our auto-play request cleanly
   useEffect(() => {
     if (!selectedMatch || !myTeamCode || !isCaptainInSelectedMatch) {
       prevAutoPlayTrackRef.current = null;
@@ -230,12 +192,12 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     prevAutoPlayTrackRef.current = { matchId: selectedMatch.matchId, hadMyVote: iVoted };
   }, [selectedMatch, myTeamCode, isCaptainInSelectedMatch, opponentTeamCode]);
 
-  // Switch cleanly away from MATCH tab when tournament completes
   useEffect(() => {
     if (roomState.phase === 'COMPLETED' && (activeTab === 'MATCH' || activeTab === 'SCORECARD')) {
       setActiveTab('FIXTURES');
     }
   }, [roomState.phase, activeTab]);
+
   const isMyXiServerLocked =
     myMatchSide === 'teamA'
       ? Boolean(selectedMatch?.xiSubmitted.teamA)
@@ -286,7 +248,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
       : null;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [selectedTactic, setSelectedTactic] = useState<BattingTactic>('Drive');
+  const [selectedTactic, setSelectedTactic] = useState<BattingTactic>('Loft');
   const [selectedPlacement, setSelectedPlacement] = useState<BowlingPlacement>('Balanced');
   const [selectedBowlerId, setSelectedBowlerId] = useState<string>('');
   const [selectedNextBatterId, setSelectedNextBatterId] = useState<string>('');
@@ -295,7 +257,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   const lastLoadedDraftKeyRef = useRef<string | null>(null);
   const lastSeenTurnKeyRef = useRef<string | null>(null);
 
-  // Hydrate unsubmitted draft on mount / match switch / same-device refresh
   useEffect(() => {
     if (!draftKey || !selectedMatch) {
       setSelectedIds([]);
@@ -324,21 +285,20 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     }
   }, [draftKey, selectedMatch, isMyXiServerLocked, myTeamCode, validSquadIdSet]);
 
-  // Persist unsubmitted draft edits immediately to localStorage
   useEffect(() => {
     if (!draftKey || isMyXiServerLocked) return;
     saveXiDraft(draftKey, selectedIds);
   }, [draftKey, isMyXiServerLocked, selectedIds]);
 
-  // Revert pending optimistic submit immediately if WS connection drops
   useEffect(() => {
     if (!wsConnected && submittingTurnKey) {
       setSubmittingTurnKey(null);
-      setSubmitFailureNotice('Connection lost before the server confirmed your lock. Try again once reconnected.');
+      setSubmitFailureNotice(
+        'Connection lost before confirmation. Your selection stays preserved.'
+      );
     }
   }, [wsConnected, submittingTurnKey]);
 
-  // Surface server XI / tactical rejection cleanly and unlock controls
   useEffect(() => {
     if (!serverError) return;
     if (
@@ -356,7 +316,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     }
   }, [serverError, submittingTurnKey]);
 
-  // Clock-synced server timestamp tick (150ms for smooth ball-by-ball over playback & timers)
   const [serverNowMs, setServerNowMs] = useState<number>(() =>
     roomClient ? roomClient.getServerNow() : Date.now()
   );
@@ -404,40 +363,31 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     return Math.max(0, Math.ceil((deadline - serverNowMs) / 1000));
   }, [selectedMatch, roomState.isPaused, isRevealingOver, revealSecondsLeft, serverNowMs]);
 
-  // Eligible bowlers for the live bowling team (mirrors shared getEligibleBowlers)
-  const eligibleBowlers = useMemo(() => {
+  const bowlingXIPlayers = useMemo(() => {
     if (!selectedMatch || !activeInnings || selectedMatch.phase === 'XI_PREP') return [];
     const xiIds = selectedMatch.submittedXIs?.[activeInnings.bowlingTeamCode] || [];
-    const maxBalls = activeInnings.maxBowlerOvers * 6;
-    const xiPlayers = xiIds
+    return xiIds
       .map((id) => resolveMatchPlayer(id))
       .filter((p): p is Player => Boolean(p));
-
-    const credible = xiPlayers.filter((p) => {
-      const sim = toSimPlayer(p);
-      if (!sim.attrs.canBowl) return false;
-      const stats = activeInnings.bowlers?.[p.id];
-      return !stats || stats.legalBalls < maxBalls;
-    });
-    if (credible.length > 0) return credible;
-
-    return xiPlayers.filter((p) => {
-      const stats = activeInnings.bowlers?.[p.id];
-      return !stats || stats.legalBalls < maxBalls;
-    });
   }, [selectedMatch, activeInnings, allRosterPlayerById]);
+
+  const eligibleBowlers = useMemo(() => {
+    if (!activeInnings || bowlingXIPlayers.length === 0) return [];
+    const byId = new Map(bowlingXIPlayers.map((p) => [p.id, p]));
+    const simPlayers = bowlingXIPlayers.map((p) => toSimPlayer(p));
+    return getEligibleBowlersForInnings(simPlayers, activeInnings)
+      .map((sp) => byId.get(sp.id))
+      .filter((p): p is Player => Boolean(p));
+  }, [bowlingXIPlayers, activeInnings]);
 
   const currentTurnKey = selectedMatch ? `${selectedMatch.matchId}:${selectedMatch.turnId}` : null;
 
-  // Reset turn defaults and pending notice cleanly on turn rollover
   useEffect(() => {
     if (!selectedMatch || !currentTurnKey) return;
     if (lastSeenTurnKeyRef.current !== currentTurnKey) {
       lastSeenTurnKeyRef.current = currentTurnKey;
       setSubmittingTurnKey(null);
       setSubmitFailureNotice(null);
-      setSelectedTactic('Drive');
-      setSelectedPlacement('Balanced');
       if (activeInnings) {
         const preferredBowler =
           eligibleBowlers.find((b) => b.id !== activeInnings.lastOverBowlerId) ??
@@ -448,7 +398,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     }
   }, [selectedMatch, currentTurnKey, activeInnings, eligibleBowlers]);
 
-  // Clear pending submission marker once server confirms batting/bowling lock
   useEffect(() => {
     if (!selectedMatch || !submittingTurnKey || !activeInnings) return;
     const isBatCap = Boolean(myTeamCode && myTeamCode === activeInnings.battingTeamCode);
@@ -458,7 +407,6 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     }
   }, [selectedMatch, submittingTurnKey, activeInnings, myTeamCode]);
 
-  // Shared server XI validation check
   const xiValidation = useMemo(
     () => validateMatchXI(selectedIds, mySquadPlayers, TOURNAMENT_MAX_OVERSEAS_XI),
     [selectedIds, mySquadPlayers]
@@ -551,7 +499,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     if (!selectedMatch || !roomClient || !currentTurnKey) return;
     if (selectedMatch.bowlingLocked || roomState.isPaused || isRevealingOver) return;
     if (!selectedBowlerId) {
-      setSubmitFailureNotice('Select a bowler before locking your bowling plan.');
+      setSubmitFailureNotice('Select a bowler before locking your field plan.');
       return;
     }
     if (!wsConnected || !roomClient.isConnected()) {
@@ -586,390 +534,75 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
     roomClient.submitNextBatter(selectedMatch.matchId, selectedMatch.turnId, selectedNextBatterId);
   };
 
-  const renderStandingsView = () => {
-    const standings = roomState.tournament?.standings || [];
-    if (standings.length === 0) {
-      return (
-        <div className={styles.scrollBody}>
-          <div className={styles.infoCenterCard}>
-            <h3 className={styles.sectionTitle}>POINTS TABLE</h3>
-            <p className={styles.sectionHint} style={{ margin: 0 }}>
-              Standings will populate once the tournament fixtures are ready.
-            </p>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className={styles.scrollBody}>
-        <div className={styles.cockpitStack}>
-          <section className={styles.decisionPanel} aria-label="Tournament points table">
-            <div className={styles.panelHeaderRow}>
-              <h3 className={styles.sectionTitle}>
-                <IconTrophy size={15} /> POINTS TABLE · {roomState.tournament?.format.replace(/_/g, ' ')}
-              </h3>
-              <span className={styles.sectionHint}>
-                {roomState.tournament?.phase === 'COMPLETED' ? 'FINAL' : roomState.tournament?.phase}
-              </span>
-            </div>
-
-            <div className={styles.standingsTableWrap}>
-              <table className={styles.standingsTable}>
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>TEAM</th>
-                    <th>P</th>
-                    <th>W</th>
-                    <th>L</th>
-                    <th>T</th>
-                    <th>PTS</th>
-                    <th>NRR</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {standings.map((row) => {
-                    const isMine = row.teamCode === myTeamCode;
-                    return (
-                      <tr
-                        key={row.teamCode}
-                        className={`${isMine ? styles.standingRowMine : ''} ${
-                          row.qualified ? styles.standingRowQualified : ''
-                        }`}
-                      >
-                        <td className="tabular-nums">{row.rank}</td>
-                        <td>
-                          <div className={styles.standingTeamCell}>
-                            <span className={styles.standingTeamCode}>{row.teamCode}</span>
-                            {isMine && <span className={styles.youTag}>YOU</span>}
-                            {row.qualified && <span className={styles.qualifyTag}>Q</span>}
-                          </div>
-                        </td>
-                        <td className="tabular-nums">{row.played}</td>
-                        <td className="tabular-nums">{row.won}</td>
-                        <td className="tabular-nums">{row.lost}</td>
-                        <td className="tabular-nums">{row.tied}</td>
-                        <td className={`${styles.standingPts} tabular-nums`}>{row.points}</td>
-                        <td
-                          className={`${
-                            row.nrr >= 0 ? styles.nrrPos : styles.nrrNeg
-                          } tabular-nums`}
-                        >
-                          {formatStandingNrr(row.nrr)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      </div>
-    );
-  };
-
-  const renderFixturesView = () => {
-    const fixtures = roomState.tournament?.fixtures || [];
-    return (
-      <div className={styles.scrollBody}>
-        <div className={styles.cockpitStack}>
-          {fixtures.length === 0 ? (
-            <div className={styles.infoCenterCard}>
-              <h3 className={styles.sectionTitle}>FIXTURES &amp; RESULTS</h3>
-              <p className={styles.sectionHint} style={{ margin: 0 }}>
-                No tournament fixtures scheduled.
-              </p>
-            </div>
-          ) : (
-            <div className={styles.fixturesList}>
-              {fixtures.map((fx) => {
-                const liveMatch = roomState.activeMatches?.[fx.matchId];
-                const isLive = fx.status === 'IN_PROGRESS' && Boolean(liveMatch);
-                const isDone = fx.status === 'COMPLETED' && Boolean(fx.result);
-                const liveInnings = liveMatch ? resolveAuthoritativeInnings(liveMatch) : null;
-                return (
-                  <article
-                    key={fx.matchId}
-                    className={`${styles.fixtureCard} ${isLive ? styles.fixtureCardLive : ''}`}
-                  >
-                    <div className={styles.fixtureCardTop}>
-                      <span className={styles.fixtureRoundMeta}>
-                        R{fx.roundNumber} · {fx.label.toUpperCase()}
-                      </span>
-                      <span
-                        className={`${styles.fixtureStatusPill} ${
-                          isLive
-                            ? styles.fixtureStatusLive
-                            : isDone
-                            ? styles.fixtureStatusDone
-                            : styles.fixtureStatusPending
-                        }`}
-                      >
-                        {isLive ? 'LIVE' : fx.status}
-                      </span>
-                    </div>
-
-                    <div className={styles.fixtureMatchupRow}>
-                      <span className={styles.fixtureTeamName}>
-                        {fx.teamACode || 'TBD'}
-                        {fx.teamACode && fx.teamACode === myTeamCode ? ' (YOU)' : ''}
-                      </span>
-                      <span className={styles.fixtureVs}>VS</span>
-                      <span className={styles.fixtureTeamName}>
-                        {fx.teamBCode || 'TBD'}
-                        {fx.teamBCode && fx.teamBCode === myTeamCode ? ' (YOU)' : ''}
-                      </span>
-                    </div>
-
-                    {isDone && fx.result && (
-                      <div className={styles.fixtureResultBlock}>
-                        <div className={`${styles.fixtureScoreRow} tabular-nums`}>
-                          <span>
-                            {fx.teamACode}: {formatTeamScoreSummary(fx.result.teamAScore)}
-                          </span>
-                          <span>
-                            {fx.teamBCode}: {formatTeamScoreSummary(fx.result.teamBScore)}
-                          </span>
-                        </div>
-                        <div className={styles.fixtureMarginLine}>
-                          <strong>{fx.result.marginText}</strong>
-                          {fx.result.isSuperOverTieBreaker && (
-                            <span className={styles.superOverBadge}>SUPER OVER</span>
-                          )}
-                        </div>
-                        {fx.result.playerOfMatchName && (
-                          <div className={styles.potmLine}>
-                            <IconTrophy size={13} />
-                            <span>Player of the Match: {fx.result.playerOfMatchName}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {isLive && liveMatch && (
-                      <div className={styles.fixtureLiveFooter}>
-                        <span className={`${styles.sectionHint} tabular-nums`}>
-                          {liveMatch.turnState === 'XI_PREP'
-                            ? 'XI Selection in progress'
-                            : liveInnings
-                            ? `${liveInnings.battingTeamCode} ${liveInnings.runs}/${liveInnings.wickets} (${formatOversText(liveInnings.legalBalls)} ov)`
-                            : 'Match Live'}
-                        </span>
-                        <button
-                          type="button"
-                          className={styles.switchMatchBtn}
-                          onClick={() => {
-                            setSelectedMatchId(fx.matchId);
-                            setActiveTab('MATCH');
-                          }}
-                        >
-                          {myTeamCode && (fx.teamACode === myTeamCode || fx.teamBCode === myTeamCode)
-                            ? 'OPEN MATCH'
-                            : 'SPECTATE'}
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const renderInningsCard = (title: string, inn: MatchInningsPublicState) => {
-    const batters = Object.values(inn.batters || {}).sort((a, b) => a.battingOrder - b.battingOrder);
-    const bowlers = Object.values(inn.bowlers || {}).filter(
-      (b) => b.legalBalls > 0 || b.runsConceded > 0 || b.wickets > 0 || b.wides > 0 || b.noBalls > 0
-    );
-    return (
-      <section key={title} className={styles.decisionPanel}>
-        <div className={styles.panelHeaderRow}>
-          <h3 className={styles.sectionTitle}>
-            {title} · {inn.battingTeamCode}
-          </h3>
-          <span className={`${styles.scorecardTotalChip} tabular-nums`}>
-            {inn.runs}/{inn.wickets} ({formatOversText(inn.legalBalls)} ov)
-          </span>
-        </div>
-
-        <div className={styles.standingsTableWrap}>
-          <table className={styles.standingsTable}>
-            <thead>
-              <tr>
-                <th>BATTER</th>
-                <th>R</th>
-                <th>B</th>
-                <th>4s</th>
-                <th>6s</th>
-                <th>SR</th>
-              </tr>
-            </thead>
-            <tbody>
-              {batters.map((bat) => {
-                const sr = bat.balls > 0 ? ((bat.runs * 100) / bat.balls).toFixed(1) : '0.0';
-                return (
-                  <tr key={bat.playerId}>
-                    <td>
-                      <div className={styles.scorecardNameCell}>
-                        <strong>
-                          {bat.name}
-                          {!bat.isOut ? '*' : ''}
-                        </strong>
-                        <span className={styles.dismissalSubText}>
-                          {bat.isOut ? bat.dismissalText || bat.dismissalType || 'out' : 'not out'}
-                        </span>
-                      </div>
-                    </td>
-                    <td className={`${styles.standingPts} tabular-nums`}>{bat.runs}</td>
-                    <td className="tabular-nums">{bat.balls}</td>
-                    <td className="tabular-nums">{bat.fours}</td>
-                    <td className="tabular-nums">{bat.sixes}</td>
-                    <td className="tabular-nums">{sr}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {bowlers.length > 0 && (
-          <div className={styles.standingsTableWrap}>
-            <table className={styles.standingsTable}>
-              <thead>
-                <tr>
-                  <th>BOWLER ({inn.bowlingTeamCode})</th>
-                  <th>O</th>
-                  <th>M</th>
-                  <th>R</th>
-                  <th>W</th>
-                  <th>ECON</th>
-                </tr>
-              </thead>
-              <tbody>
-                {bowlers.map((bw) => {
-                  const econ =
-                    bw.legalBalls > 0 ? ((bw.runsConceded * 6) / bw.legalBalls).toFixed(2) : '0.00';
-                  return (
-                    <tr key={bw.playerId}>
-                      <td>
-                        <strong>{bw.name}</strong>
-                      </td>
-                      <td className="tabular-nums">{formatOversText(bw.legalBalls)}</td>
-                      <td className="tabular-nums">{bw.maidens}</td>
-                      <td className="tabular-nums">{bw.runsConceded}</td>
-                      <td className={`${styles.standingPts} tabular-nums`}>{bw.wickets}</td>
-                      <td className="tabular-nums">{econ}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    );
-  };
-
-  const renderScorecardView = () => {
-    if (!selectedMatch || !selectedMatch.innings1) {
-      return (
-        <div className={styles.scrollBody}>
-          <div className={styles.infoCenterCard}>
-            <h3 className={styles.sectionTitle}>MATCH SCORECARD</h3>
-            <p className={styles.sectionHint} style={{ margin: 0 }}>
-              Full batting and bowling cards appear once the match starts.
-            </p>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className={styles.scrollBody}>
-        <div className={styles.cockpitStack}>
-          {renderInningsCard('1ST INNINGS', selectedMatch.innings1)}
-          {selectedMatch.innings2 && renderInningsCard('2ND INNINGS', selectedMatch.innings2)}
-          {selectedMatch.superOver1 && renderInningsCard('SUPER OVER 1', selectedMatch.superOver1)}
-          {selectedMatch.superOver2 && renderInningsCard('SUPER OVER 2', selectedMatch.superOver2)}
-
-          {selectedMatch.overSummaries.length > 0 && (
-            <section className={styles.decisionPanel}>
-              <h3 className={styles.sectionTitle}>OVER-BY-OVER SUMMARY</h3>
-              <div className={styles.overHistoryList}>
-                {[...selectedMatch.overSummaries].reverse().map((ov, i) => (
-                  <div key={`${ov.innings}-${ov.overNumber}-${i}`} className={styles.overHistoryItem}>
-                    <span className={`${styles.overHistoryBadge} tabular-nums`}>
-                      {ov.isSuperOver ? `SO${ov.innings}` : `INN${ov.innings}`} · OV {ov.overNumber}
-                    </span>
-                    <span className={styles.overHistoryText}>
-                      {ov.bowlerName} · <strong>{ov.runsInOver}r / {ov.wicketsInOver}w</strong> · {ov.tactic} vs{' '}
-                      {ov.placement} ({ov.summaryLine})
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  // Completed tournament final view (Stage 3)
+  // =========================================================================
+  // COMPLETED TOURNAMENT VIEW
+  // =========================================================================
   if (roomState.phase === 'COMPLETED' && roomState.tournament) {
     const trn = roomState.tournament;
     return (
       <div className={styles.stageShell}>
-        <div className={styles.topBar}>
-          <div className={styles.matchHeaderMeta}>
-            <div className={styles.matchLabelRow}>
-              <span className={styles.roundTag}>
-                <IconTrophy size={13} /> TOURNAMENT CONCLUDED
+        <header className={styles.compactHeader}>
+          <div className={styles.hdrLeft}>
+            <button type="button" className={styles.hdrBrandBtn} onClick={onReturnHome}>
+              <span className={styles.brandMark}>
+                BID<span className={styles.brandXi}>XI</span>
               </span>
-            </div>
-            <h2 className={styles.matchTeamsHeading}>
+            </button>
+            <span className={styles.hdrMatchPill}>
               CHAMPION: {trn.championTeamCode || 'TBD'}
-              {trn.runnerUpTeamCode ? ` · RUNNER-UP: ${trn.runnerUpTeamCode}` : ''}
-            </h2>
+            </span>
           </div>
 
-          <div className={styles.topControls}>
-            <button type="button" className={styles.lockCtaBtn} style={{ minHeight: '44px', flex: '0 0 auto' }} onClick={onReturnHome}>
-              <IconHome size={15} />
-              <span>RETURN HOME</span>
+          <nav className={styles.hdrTabs} role="tablist" aria-label="Tournament results">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'STANDINGS'}
+              className={`${styles.hdrTab} ${activeTab === 'STANDINGS' ? styles.hdrTabActive : ''}`}
+              onClick={() => setActiveTab('STANDINGS')}
+            >
+              TABLE
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'FIXTURES'}
+              className={`${styles.hdrTab} ${activeTab === 'FIXTURES' ? styles.hdrTabActive : ''}`}
+              onClick={() => setActiveTab('FIXTURES')}
+            >
+              <span className={styles.hdrTabLong}>FIXTURES ({trn.fixtures.length})</span>
+              <span className={styles.hdrTabShort}>FIX ({trn.fixtures.length})</span>
+            </button>
+          </nav>
+
+          <div className={styles.hdrRight}>
+            <button type="button" className={styles.hdrIconBtn} onClick={onReturnHome}>
+              <IconHome size={14} />
+              <span className={styles.hdrLabelDesktop}>HOME</span>
             </button>
           </div>
+        </header>
+
+        <div className={styles.statusBannerInfo} role="status">
+          <IconTrophy size={15} />
+          <span>
+            TOURNAMENT CHAMPION: <strong>{trn.championTeamCode || 'TBD'}</strong>
+            {trn.runnerUpTeamCode ? ` · RUNNER-UP: ${trn.runnerUpTeamCode}` : ''}
+          </span>
         </div>
 
-        <div className={styles.stageNavBar} role="tablist" aria-label="Tournament results sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'STANDINGS'}
-            className={`${styles.stageNavTab} ${activeTab === 'STANDINGS' ? styles.stageNavTabActive : ''}`}
-            onClick={() => setActiveTab('STANDINGS')}
-          >
-            <IconTrophy size={14} />
-            <span>STANDINGS</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'FIXTURES'}
-            className={`${styles.stageNavTab} ${activeTab === 'FIXTURES' ? styles.stageNavTabActive : ''}`}
-            onClick={() => setActiveTab('FIXTURES')}
-          >
-            <IconList size={14} />
-            <span>RESULTS &amp; FIXTURES ({trn.fixtures.length})</span>
-          </button>
-        </div>
-
-        {activeTab === 'STANDINGS' ? renderStandingsView() : renderFixturesView()}
+        {activeTab === 'STANDINGS' ? (
+          <StandingsScrollView roomState={roomState} myTeamCode={myTeamCode} />
+        ) : (
+          <FixturesScrollView
+            roomState={roomState}
+            myTeamCode={myTeamCode}
+            onOpenMatch={(mid) => {
+              setSelectedMatchId(mid);
+              setActiveTab('MATCH');
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -977,12 +610,18 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   if (!selectedMatch) {
     return (
       <div className={styles.stageShell}>
-        <div className={styles.scrollBody}>
-          <div className={styles.infoCenterCard}>
-            <h2 className={styles.matchTeamsHeading}>LOADING TOURNAMENT...</h2>
-            <p className={styles.sectionHint} style={{ margin: 0 }}>
-              Syncing active fixtures from the server.
-            </p>
+        <header className={styles.compactHeader}>
+          <button type="button" className={styles.hdrBrandBtn} onClick={onReturnHome}>
+            <span className={styles.brandMark}>
+              BID<span className={styles.brandXi}>XI</span>
+            </span>
+          </button>
+          <span className={`${styles.timerPill} tabular-nums`}>SYNC</span>
+        </header>
+        <div className={styles.stageOneView}>
+          <div className={styles.bcastHeroCard}>
+            <h2 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>LOADING TOURNAMENT…</h2>
+            <p className={styles.mutedText}>Syncing active fixtures from the server.</p>
           </div>
         </div>
       </div>
@@ -990,110 +629,1064 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
   }
 
   const isUrgent = !roomState.isPaused && secondsLeft <= 10;
+  const isSpectating = !isCaptainInSelectedMatch;
+  const iVotedAutoPlay = Boolean(myTeamCode && selectedMatch.autoPlayVotes.includes(myTeamCode));
+  const oppVotedAutoPlay = Boolean(
+    opponentTeamCode && selectedMatch.autoPlayVotes.includes(opponentTeamCode)
+  );
+  const ownerA = roomState.teamAssignments[selectedMatch.teamACode];
+  const ownerB = roomState.teamAssignments[selectedMatch.teamBCode];
+  const anyCaptainOffline =
+    !Boolean(ownerA && roomState.participants[ownerA]?.connected) ||
+    !Boolean(ownerB && roomState.participants[ownerB]?.connected);
+
+  const timerClass = roomState.isPaused
+    ? styles.timerPaused
+    : isRevealingOver
+    ? styles.timerReveal
+    : isUrgent
+    ? styles.timerUrgent
+    : '';
+
+  const timerText = roomState.isPaused
+    ? `PAUSE ${String(secondsLeft).padStart(2, '0')}s`
+    : isRevealingOver
+    ? `BALL ${String(secondsLeft).padStart(2, '0')}s`
+    : `${String(secondsLeft).padStart(2, '0')}s`;
+
+  const renderMainBody = () => {
+    if (activeTab === 'STANDINGS') {
+      return <StandingsScrollView roomState={roomState} myTeamCode={myTeamCode} />;
+    }
+    if (activeTab === 'FIXTURES') {
+      return (
+        <FixturesScrollView
+          roomState={roomState}
+          myTeamCode={myTeamCode}
+          onOpenMatch={(mid) => {
+            setSelectedMatchId(mid);
+            setActiveTab('MATCH');
+          }}
+        />
+      );
+    }
+    if (activeTab === 'SCORECARD') {
+      return <ScorecardScrollView match={selectedMatch} />;
+    }
+
+    if (selectedMatch.turnState === 'COMPLETED' && selectedMatch.result) {
+      return (
+        <MatchResultBroadcastCard
+          matchLabel={selectedMatch.label}
+          teamACode={selectedMatch.teamACode}
+          teamBCode={selectedMatch.teamBCode}
+          result={selectedMatch.result}
+          innings1={selectedMatch.innings1}
+          innings2={selectedMatch.innings2}
+          onOpenScorecard={() => setActiveTab('SCORECARD')}
+          onOpenFixtures={() => setActiveTab('FIXTURES')}
+        />
+      );
+    }
+
+    if (selectedMatch.turnState === 'XI_PREP') {
+      if (!isCaptainInSelectedMatch) {
+        return (
+          <div className={styles.stageOneView}>
+            <div className={styles.bcastHeroCard}>
+              <span className={styles.bcastPill}>PLAYING XI PREPARATION</span>
+              <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '22px' }}>
+                {selectedMatch.teamACode} VS {selectedMatch.teamBCode}
+              </h2>
+              <p className={styles.mutedText}>
+                Captains are locking their 11-player lineups ({secondsLeft}s remaining).
+              </p>
+              <div className={styles.specBoxGrid}>
+                <div
+                  className={`${styles.specBox} ${
+                    selectedMatch.xiSubmitted.teamA ? styles.specBoxDone : ''
+                  }`}
+                >
+                  <span className={styles.specBoxLbl}>{selectedMatch.teamACode}</span>
+                  <strong>{selectedMatch.xiSubmitted.teamA ? 'XI LOCKED' : 'SELECTING…'}</strong>
+                </div>
+                <div
+                  className={`${styles.specBox} ${
+                    selectedMatch.xiSubmitted.teamB ? styles.specBoxDone : ''
+                  }`}
+                >
+                  <span className={styles.specBoxLbl}>{selectedMatch.teamBCode}</span>
+                  <strong>{selectedMatch.xiSubmitted.teamB ? 'XI LOCKED' : 'SELECTING…'}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      const maxOsBlocked = xiValidation.overseasCount >= TOURNAMENT_MAX_OVERSEAS_XI;
+      const xiFull = selectedIds.length >= TOURNAMENT_XI_SIZE;
+
+      return (
+        <>
+          <div className={styles.xiToolbar}>
+            <div className={styles.xiRules}>
+              <span
+                className={`${
+                  selectedIds.length === TOURNAMENT_XI_SIZE ? styles.ruleOk : styles.ruleNeed
+                } tabular-nums`}
+              >
+                XI {selectedIds.length}/{TOURNAMENT_XI_SIZE}
+              </span>
+              <span
+                className={`${
+                  xiValidation.wkCount >= TOURNAMENT_MIN_WK_XI ? styles.ruleOk : styles.ruleNeed
+                } tabular-nums`}
+              >
+                <IconGloves size={12} /> WK {xiValidation.wkCount}/{TOURNAMENT_MIN_WK_XI}+
+              </span>
+              <span
+                className={`${
+                  xiValidation.overseasCount <= TOURNAMENT_MAX_OVERSEAS_XI
+                    ? styles.ruleOk
+                    : styles.ruleNeed
+                } tabular-nums`}
+              >
+                <IconPlane size={12} /> OS {xiValidation.overseasCount}/{TOURNAMENT_MAX_OVERSEAS_XI}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className={styles.autofillBtn}
+              disabled={
+                isMyXiServerLocked ||
+                isSubmittingCurrentTurn ||
+                mySquadPlayers.length < TOURNAMENT_XI_SIZE
+              }
+              onClick={handleAutoFill}
+            >
+              <IconBolt size={14} />
+              <span>AUTO-FILL</span>
+            </button>
+          </div>
+
+          {!isMyXiServerLocked && (
+            <div className={styles.xiMobileSeg} role="tablist" aria-label="XI Builder tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={xiMobileView === 'XI'}
+                className={`${styles.segBtn} ${xiMobileView === 'XI' ? styles.segBtnActive : ''}`}
+                onClick={() => setXiMobileView('XI')}
+              >
+                PLAYING XI ({selectedIds.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={xiMobileView === 'BENCH'}
+                className={`${styles.segBtn} ${xiMobileView === 'BENCH' ? styles.segBtnActive : ''}`}
+                onClick={() => setXiMobileView('BENCH')}
+              >
+                BENCH ({benchPlayers.length})
+              </button>
+            </div>
+          )}
+
+          <div className={styles.xiPanelsWrap}>
+            <section
+              className={`${styles.panelScrollCol} ${
+                !isMyXiServerLocked && xiMobileView !== 'XI' ? styles.panelColHiddenMobile : ''
+              }`}
+              aria-label="Playing XI batting order"
+            >
+              <div className={styles.panelColHdr}>
+                <span>BATTING ORDER (1–11)</span>
+                <span>{isMyXiServerLocked ? 'Confirmed by server' : 'Tap ▲ ▼ to reorder'}</span>
+              </div>
+              <div className={styles.panelScrollList}>
+                {selectedIds.length === 0 ? (
+                  <div className={styles.dolEmpty}>
+                    Pick 11 players from Bench (min 1 WK, max 4 OS) or tap AUTO-FILL.
+                  </div>
+                ) : (
+                  selectedIds.map((pid, idx) => {
+                    const player = playerById.get(pid);
+                    if (!player) return null;
+                    const isWk = isPlayerWicketKeeper(player);
+                    return (
+                      <div key={pid} className={styles.playerCard}>
+                        <div className={styles.pcTop}>
+                          <div className={styles.pcIdentity}>
+                            <span className={styles.pcName}>
+                              <span className={`${styles.xiSlotNum} tabular-nums`}>#{idx + 1}</span>
+                              {player.name}
+                            </span>
+                            <div className={styles.pcSubRow}>
+                              <span className={styles.pcRoleTag}>{formatPlayerRoleStyle(player)}</span>
+                              {isWk && <span className={styles.badgeWk}>WK</span>}
+                              {player.isOverseas && <span className={styles.badgeOs}>OS</span>}
+                            </div>
+                          </div>
+
+                          {!isMyXiServerLocked && (
+                            <div className={styles.xiRowBtns}>
+                              <button
+                                type="button"
+                                className={styles.xiMiniBtn}
+                                disabled={isSubmittingCurrentTurn || idx === 0}
+                                onClick={() => handleMoveOrder(idx, -1)}
+                                aria-label={`Move ${player.name} up`}
+                              >
+                                <IconChevronUp size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.xiMiniBtn}
+                                disabled={isSubmittingCurrentTurn || idx === selectedIds.length - 1}
+                                onClick={() => handleMoveOrder(idx, 1)}
+                                aria-label={`Move ${player.name} down`}
+                              >
+                                <IconChevronDown size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className={`${styles.xiMiniBtn} ${styles.xiMiniRem}`}
+                                disabled={isSubmittingCurrentTurn}
+                                onClick={() => handleRemovePlayer(pid)}
+                                aria-label={`Remove ${player.name}`}
+                              >
+                                <IconClose size={15} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className={`${styles.pcRatingsRow} tabular-nums`}>
+                          <span>
+                            OVR <strong>{player.auction.overallRating}</strong>
+                          </span>
+                          <span>
+                            BAT <strong>{player.auction.battingRating}</strong>
+                          </span>
+                          <span>
+                            BOWL <strong>{player.auction.bowlingRating}</strong>
+                          </span>
+                          <span>
+                            FLD <strong>{player.auction.fieldingRating}</strong>
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {!isMyXiServerLocked && (
+              <section
+                className={`${styles.panelScrollCol} ${
+                  xiMobileView !== 'BENCH' ? styles.panelColHiddenMobile : ''
+                }`}
+                aria-label="Bench players"
+              >
+                <div className={styles.panelColHdr}>
+                  <span>BENCH SQUAD ({benchPlayers.length})</span>
+                  <span>Why disabled shown</span>
+                </div>
+                <div className={styles.panelScrollList}>
+                  {benchPlayers.length === 0 ? (
+                    <div className={styles.dolEmpty}>All squad players are in your XI.</div>
+                  ) : (
+                    benchPlayers.map((player) => {
+                      const isWk = isPlayerWicketKeeper(player);
+                      const disabledReason =
+                        player.isOverseas && maxOsBlocked
+                          ? `Disabled: Max ${TOURNAMENT_MAX_OVERSEAS_XI} overseas players already in XI`
+                          : xiFull
+                          ? `Disabled: Playing XI is full (${TOURNAMENT_XI_SIZE}/${TOURNAMENT_XI_SIZE})`
+                          : null;
+                      const isDisabled = Boolean(disabledReason) || isSubmittingCurrentTurn;
+
+                      return (
+                        <div
+                          key={player.id}
+                          className={`${styles.playerCard} ${
+                            disabledReason ? styles.playerCardDisabled : ''
+                          }`}
+                        >
+                          <div className={styles.pcTop}>
+                            <div className={styles.pcIdentity}>
+                              <span className={styles.pcName}>{player.name}</span>
+                              <div className={styles.pcSubRow}>
+                                <span className={styles.pcRoleTag}>
+                                  {formatPlayerRoleStyle(player)}
+                                </span>
+                                {isWk && <span className={styles.badgeWk}>WK</span>}
+                                {player.isOverseas && <span className={styles.badgeOs}>OS</span>}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className={styles.addXiBtn}
+                              disabled={isDisabled}
+                              onClick={() => handleAddPlayer(player.id)}
+                            >
+                              + ADD
+                            </button>
+                          </div>
+                          <div className={`${styles.pcRatingsRow} tabular-nums`}>
+                            <span>
+                              OVR <strong>{player.auction.overallRating}</strong>
+                            </span>
+                            <span>
+                              BAT <strong>{player.auction.battingRating}</strong>
+                            </span>
+                            <span>
+                              BOWL <strong>{player.auction.bowlingRating}</strong>
+                            </span>
+                            <span>
+                              FLD <strong>{player.auction.fieldingRating}</strong>
+                            </span>
+                          </div>
+                          {disabledReason && (
+                            <div className={styles.pcDisabledReason}>{disabledReason}</div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+
+          <footer className={styles.pinnedFooter}>
+            {submitFailureNotice && (
+              <div className={styles.disabledInlineBanner} role="alert">
+                {submitFailureNotice}
+              </div>
+            )}
+            <div className={styles.pinnedFooterRow}>
+              {isMyXiServerLocked ? (
+                <div className={styles.lockedBadge} role="status">
+                  <IconCheck size={16} />
+                  <span>
+                    {isOpponentXiServerLocked
+                      ? 'BOTH XIs LOCKED — STARTING…'
+                      : `XI LOCKED · WAITING FOR ${opponentTeamCode || 'OPPONENT'}`}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.lockCtaBtn}
+                  disabled={
+                    !xiValidation.valid ||
+                    !wsConnected ||
+                    isSubmittingCurrentTurn ||
+                    Boolean(roomState.isPaused)
+                  }
+                  onClick={handleSubmitXI}
+                >
+                  <IconLock size={16} />
+                  <span>
+                    {isSubmittingCurrentTurn
+                      ? 'CONFIRMING WITH SERVER…'
+                      : !xiValidation.valid
+                      ? xiValidation.reasons[0]
+                      : `LOCK PLAYING XI (${myTeamCode})`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </footer>
+        </>
+      );
+    }
+
+    const allBalls = selectedMatch.recentBalls || [];
+    const displayInnings = isRevealingOver
+      ? resolveRevealTargetInnings(selectedMatch, allBalls) ?? activeInnings
+      : activeInnings;
+
+    if (!displayInnings) {
+      return (
+        <div className={styles.stageOneView}>
+          <div className={styles.bcastHeroCard}>
+            <h3 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>SYNCING LIVE INNINGS…</h3>
+          </div>
+        </div>
+      );
+    }
+
+    const liveInnings = activeInnings ?? displayInnings;
+
+    const isFreshMatchStart =
+      selectedMatch.turnState === 'OVER_LOCK' &&
+      !selectedMatch.innings2 &&
+      displayInnings.inningsNumber === 1 &&
+      displayInnings.legalBalls === 0 &&
+      allBalls.length === 0 &&
+      !selectedMatch.battingLocked &&
+      !selectedMatch.bowlingLocked &&
+      !dismissedTossIds[selectedMatch.matchId];
+
+    if (isFreshMatchStart && isCaptainInSelectedMatch) {
+      return (
+        <TossBroadcastCard
+          match={selectedMatch}
+          resolvePlayer={resolveMatchPlayer}
+          onContinue={() =>
+            setDismissedTossIds((prev) => ({ ...prev, [selectedMatch.matchId]: true }))
+          }
+        />
+      );
+    }
+
+    const isFreshInningsBreak =
+      !isRevealingOver &&
+      Boolean(selectedMatch.innings1?.completed) &&
+      Boolean(selectedMatch.innings2) &&
+      selectedMatch.innings2!.legalBalls === 0 &&
+      !selectedMatch.battingLocked &&
+      !selectedMatch.bowlingLocked &&
+      !dismissedBreakIds[selectedMatch.matchId];
+
+    if (isFreshInningsBreak && selectedMatch.innings1 && selectedMatch.innings2) {
+      return (
+        <InningsBreakBroadcastCard
+          match={selectedMatch}
+          innings1={selectedMatch.innings1}
+          innings2={selectedMatch.innings2}
+          onContinue={() =>
+            setDismissedBreakIds((prev) => ({ ...prev, [selectedMatch.matchId]: true }))
+          }
+        />
+      );
+    }
+
+    const inningsMatchingBalls = allBalls.filter(
+      (b) =>
+        b.innings === displayInnings.inningsNumber &&
+        Boolean(b.isSuperOver) === Boolean(displayInnings.isSuperOver)
+    );
+    const batchCount = Math.max(
+      1,
+      Math.min(allBalls.length, selectedMatch.revealBallCount ?? allBalls.length)
+    );
+    const priorCount = Math.max(0, allBalls.length - batchCount);
+    const batchBalls = allBalls.slice(priorCount);
+    const revealStartMs =
+      selectedMatch.revealEndsAt && batchBalls.length > 0
+        ? selectedMatch.revealEndsAt - batchBalls.length * REVEAL_MS_PER_BALL
+        : serverNowMs;
+    const revealedInBatch = isRevealingOver
+      ? Math.max(
+          1,
+          Math.min(
+            batchBalls.length,
+            Math.floor((serverNowMs - revealStartMs) / REVEAL_MS_PER_BALL) + 1
+          )
+        )
+      : batchBalls.length;
+
+    const visibleBalls = isRevealingOver
+      ? [...allBalls.slice(0, priorCount), ...batchBalls.slice(0, revealedInBatch)]
+      : inningsMatchingBalls;
+    const latestBall = visibleBalls.length > 0 ? visibleBalls[visibleBalls.length - 1] : null;
+
+    const dispRuns = isRevealingOver && latestBall ? latestBall.scoreAfter : displayInnings.runs;
+    const dispWickets = isRevealingOver && latestBall ? latestBall.wicketsAfter : displayInnings.wickets;
+    const dispLegalBalls =
+      isRevealingOver && latestBall ? latestBall.legalBallsAfter : displayInnings.legalBalls;
+
+    const strikerId = isRevealingOver && latestBall ? latestBall.strikerId : displayInnings.strikerId;
+    const nonStrikerId =
+      isRevealingOver && latestBall ? latestBall.nonStrikerId : displayInnings.nonStrikerId;
+    const isLastOverBowler = Boolean(
+      !isRevealingOver && !displayInnings.activeBowlerId && displayInnings.lastOverBowlerId
+    );
+    const bowlerId =
+      isRevealingOver && latestBall
+        ? latestBall.bowlerId
+        : displayInnings.activeBowlerId ?? displayInnings.lastOverBowlerId;
+
+    const strikerStats = strikerId ? displayInnings.batters?.[strikerId] : undefined;
+    const nonStrikerStats = nonStrikerId ? displayInnings.batters?.[nonStrikerId] : undefined;
+    const bowlerStats = bowlerId ? displayInnings.bowlers?.[bowlerId] : undefined;
+
+    const strikerPlayer = resolveMatchPlayer(strikerId);
+    const nonStrikerPlayer = resolveMatchPlayer(nonStrikerId);
+    const bowlerPlayer = resolveMatchPlayer(bowlerId);
+
+    const isBattingCaptain = Boolean(myTeamCode && myTeamCode === liveInnings.battingTeamCode);
+    const isBowlingCaptain = Boolean(myTeamCode && myTeamCode === liveInnings.bowlingTeamCode);
+    const needsLastBallBatter = Boolean(
+      selectedMatch.turnState === 'OVER_LOCK' &&
+        (liveInnings.strikerId === null || liveInnings.nonStrikerId === null) &&
+        liveInnings.unusedBatterIds.length > 0
+    );
+    const isDecisionSubmitting = Boolean(currentTurnKey && submittingTurnKey === currentTurnKey);
+
+    const controlsDisabledReason = !wsConnected
+      ? 'Disabled: Reconnecting to server…'
+      : roomState.isPaused
+      ? 'Disabled: Match paused by host'
+      : isRevealingOver
+      ? `Disabled: Revealing balls (${revealSecondsLeft}s)`
+      : null;
+
+    const chosenBowlerPlayer = resolveMatchPlayer(selectedBowlerId);
+    const chosenPlanLabel =
+      BOWLING_PLANS_META.find((p) => p.id === selectedPlacement)?.label ?? 'BALANCED';
+
+    const renderFooter = () => {
+      if (isRevealingOver) {
+        return (
+          <footer className={styles.pinnedFooter}>
+            <div className={styles.pinnedFooterRow}>
+              <button type="button" className={styles.lockCtaBtn} disabled>
+                REVEALING OVER ({revealSecondsLeft}s)…
+              </button>
+            </div>
+          </footer>
+        );
+      }
+
+      if (selectedMatch.turnState === 'BATTER_LOCK') {
+        const chosenBatter = resolveMatchPlayer(selectedNextBatterId);
+        return (
+          <footer className={styles.pinnedFooter}>
+            {submitFailureNotice && (
+              <div className={styles.disabledInlineBanner} role="alert">
+                {submitFailureNotice}
+              </div>
+            )}
+            <div className={styles.pinnedFooterRow}>
+              {isBattingCaptain ? (
+                <button
+                  type="button"
+                  className={styles.lockCtaBtn}
+                  disabled={
+                    isDecisionSubmitting ||
+                    Boolean(roomState.isPaused) ||
+                    !wsConnected ||
+                    !selectedNextBatterId
+                  }
+                  onClick={handleSubmitNextBatter}
+                >
+                  <IconLock size={16} />
+                  <span>
+                    {isDecisionSubmitting
+                      ? 'SENDING BATTER…'
+                      : `SEND ${(chosenBatter?.name || 'NEXT BATTER').toUpperCase()}`}
+                  </span>
+                </button>
+              ) : (
+                <div className={styles.lockedBadge} role="status">
+                  <IconClock size={15} />
+                  <span>
+                    WAITING FOR {liveInnings.battingTeamCode} NEXT BATTER ({secondsLeft}s)
+                  </span>
+                </div>
+              )}
+            </div>
+          </footer>
+        );
+      }
+
+      if (isBattingCaptain) {
+        return (
+          <footer className={styles.pinnedFooter}>
+            {submitFailureNotice && (
+              <div className={styles.disabledInlineBanner} role="alert">
+                {submitFailureNotice}
+              </div>
+            )}
+            <div className={styles.pinnedFooterRow}>
+              {selectedMatch.battingLocked ? (
+                <div className={styles.lockedBadge} role="status">
+                  <IconCheck size={16} />
+                  <span>
+                    {selectedMatch.bowlingLocked
+                      ? 'BOTH LOCKED — RESOLVING OVER…'
+                      : `TACTIC LOCKED · WAITING FOR ${liveInnings.bowlingTeamCode} (${secondsLeft}s)`}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.lockCtaBtn}
+                  disabled={
+                    isDecisionSubmitting ||
+                    Boolean(roomState.isPaused) ||
+                    !wsConnected ||
+                    (needsLastBallBatter && !selectedNextBatterId)
+                  }
+                  onClick={() => handleSubmitBatting(needsLastBallBatter)}
+                >
+                  <IconLock size={16} />
+                  <span>
+                    {isDecisionSubmitting
+                      ? 'LOCKING TACTIC…'
+                      : `LOCK ${selectedTactic.toUpperCase()} FOR OVER ${
+                          Math.floor(liveInnings.legalBalls / 6) + 1
+                        }`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </footer>
+        );
+      }
+
+      if (isBowlingCaptain) {
+        return (
+          <footer className={styles.pinnedFooter}>
+            {submitFailureNotice && (
+              <div className={styles.disabledInlineBanner} role="alert">
+                {submitFailureNotice}
+              </div>
+            )}
+            <div className={styles.pinnedFooterRow}>
+              {selectedMatch.bowlingLocked ? (
+                <div className={styles.lockedBadge} role="status">
+                  <IconCheck size={16} />
+                  <span>
+                    {selectedMatch.battingLocked
+                      ? 'BOTH LOCKED — RESOLVING OVER…'
+                      : `PLAN LOCKED · WAITING FOR ${liveInnings.battingTeamCode} (${secondsLeft}s)`}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.lockCtaBtn}
+                  disabled={
+                    isDecisionSubmitting ||
+                    Boolean(roomState.isPaused) ||
+                    !wsConnected ||
+                    !selectedBowlerId
+                  }
+                  onClick={handleSubmitBowling}
+                >
+                  <IconLock size={16} />
+                  <span>
+                    {isDecisionSubmitting
+                      ? 'LOCKING PLAN…'
+                      : `LOCK ${(
+                          chosenBowlerPlayer
+                            ? toSimPlayer(chosenBowlerPlayer).shortName
+                            : 'BOWLER'
+                        ).toUpperCase()} & ${chosenPlanLabel}`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </footer>
+        );
+      }
+
+      return (
+        <footer className={styles.pinnedFooter}>
+          <div className={styles.pinnedFooterRow}>
+            <button
+              type="button"
+              className={styles.secCtaBtn}
+              onClick={() => setActiveTab('SCORECARD')}
+            >
+              FULL SCORECARD
+            </button>
+            {myOwnLiveMatch && (
+              <button
+                type="button"
+                className={styles.lockCtaBtn}
+                onClick={() => setSelectedMatchId(myOwnLiveMatch.matchId)}
+              >
+                BACK TO MY MATCH
+              </button>
+            )}
+          </div>
+        </footer>
+      );
+    };
+
+    const renderRightConsole = () => {
+      if (selectedMatch.turnState === 'BATTER_LOCK') {
+        if (!isBattingCaptain) {
+          return (
+            <section className={styles.compactControlBox}>
+              <div className={styles.ctrlTopBar}>
+                <span className={styles.ctrlTitle}>WICKET FALLEN</span>
+                <span className={styles.ctrlKeysHint}>{secondsLeft}s</span>
+              </div>
+              <p className={styles.mutedText}>
+                {liveInnings.battingTeamCode} captain is selecting the replacement batter.
+              </p>
+            </section>
+          );
+        }
+
+        const xiIds = selectedMatch.submittedXIs?.[liveInnings.battingTeamCode] || [];
+        const unusedSet = new Set(liveInnings.unusedBatterIds);
+        const orderedBatters = xiIds
+          .map((id) => resolveMatchPlayer(id))
+          .filter((p): p is Player => Boolean(p))
+          .sort((a, b) => {
+            const ua = unusedSet.has(a.id) ? 0 : 1;
+            const ub = unusedSet.has(b.id) ? 0 : 1;
+            if (ua !== ub) return ua - ub;
+            return (
+              (liveInnings.batters?.[a.id]?.battingOrder ?? 99) -
+              (liveInnings.batters?.[b.id]?.battingOrder ?? 99)
+            );
+          });
+
+        return (
+          <section
+            className={`${styles.compactControlBox} ${styles.compactControlBoxOpen}`}
+            aria-label="Send next batter"
+          >
+            <div className={styles.ctrlTopBar}>
+              <span className={styles.ctrlTitle}>
+                SEND NEXT BATTER ({liveInnings.battingTeamCode})
+              </span>
+              <span className={styles.ctrlKeysHint}>
+                {liveInnings.unusedBatterIds.length} LEFT
+              </span>
+            </div>
+            <div className={styles.panelScrollList}>
+              {orderedBatters.map((p) => {
+                const st = liveInnings.batters?.[p.id];
+                const isUnused = unusedSet.has(p.id);
+                const onCrease =
+                  p.id === liveInnings.strikerId || p.id === liveInnings.nonStrikerId;
+                const disabledReason = st?.isOut
+                  ? `Disabled: Dismissed (${st.dismissalText || 'out'})`
+                  : onCrease
+                  ? 'Disabled: Currently on crease'
+                  : controlsDisabledReason;
+                const isDisabled =
+                  !isUnused || Boolean(controlsDisabledReason) || isDecisionSubmitting;
+                const isActive = selectedNextBatterId === p.id && isUnused;
+                const sim = toSimPlayer(p);
+
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`${styles.playerCard} ${isActive ? styles.playerCardActive : ''} ${
+                      !isUnused ? styles.playerCardDisabled : ''
+                    }`}
+                    disabled={isDisabled}
+                    onClick={() => {
+                      setSubmitFailureNotice(null);
+                      setSelectedNextBatterId(p.id);
+                    }}
+                  >
+                    <div className={styles.pcTop}>
+                      <div className={styles.pcIdentity}>
+                        <span className={styles.pcName}>
+                          #{st?.battingOrder ?? '-'} {p.name}
+                        </span>
+                        <div className={styles.pcSubRow}>
+                          <span className={styles.pcRoleTag}>{formatPlayerRoleStyle(p)}</span>
+                          {sim.attrs.isKeeper && <span className={styles.badgeWk}>WK</span>}
+                          {p.isOverseas && <span className={styles.badgeOs}>OS</span>}
+                        </div>
+                      </div>
+                      <div className={styles.pcRightMeta}>
+                        <span
+                          className={`${styles.pcStatusCyan} ${
+                            !isUnused ? styles.pcStatusMuted : ''
+                          }`}
+                        >
+                          {isUnused ? 'Ready' : st?.isOut ? 'OUT' : 'CREASE'}
+                        </span>
+                        <span className={`${styles.pcTodayFigs} tabular-nums`}>
+                          {st && st.balls > 0 ? `${st.runs} (${st.balls})` : 'Yet to bat'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className={`${styles.pcRatingsRow} tabular-nums`}>
+                      <span>
+                        OVR <strong>{p.auction.overallRating}</strong>
+                      </span>
+                      <span>
+                        BAT <strong>{p.auction.battingRating}</strong>
+                      </span>
+                      <span>
+                        CTRL <strong>{sim.attrs.batControl}</strong>
+                      </span>
+                      <span>
+                        PWR <strong>{sim.attrs.batPower}</strong>
+                      </span>
+                    </div>
+                    {disabledReason && (
+                      <div className={styles.pcDisabledReason}>{disabledReason}</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      }
+
+      if (isBattingCaptain) {
+        return (
+          <ShotJoystickController
+            battingTeamCode={liveInnings.battingTeamCode}
+            selectedTactic={selectedTactic}
+            onSelectTactic={(t) => {
+              setSubmitFailureNotice(null);
+              setSelectedTactic(t);
+            }}
+            disabled={
+              selectedMatch.battingLocked ||
+              Boolean(controlsDisabledReason) ||
+              isDecisionSubmitting
+            }
+            disabledReason={
+              selectedMatch.battingLocked
+                ? 'Locked — waiting for bowling captain'
+                : controlsDisabledReason
+            }
+            needsLastBallBatter={needsLastBallBatter}
+            unusedBatterIds={liveInnings.unusedBatterIds}
+            selectedNextBatterId={selectedNextBatterId}
+            onSelectNextBatter={setSelectedNextBatterId}
+            resolvePlayer={resolveMatchPlayer}
+          />
+        );
+      }
+
+      if (isBowlingCaptain) {
+        return (
+          <BowlingConsole
+            innings={liveInnings}
+            xiPlayers={bowlingXIPlayers}
+            selectedBowlerId={selectedBowlerId}
+            onSelectBowler={(id) => {
+              setSubmitFailureNotice(null);
+              setSelectedBowlerId(id);
+            }}
+            selectedPlacement={selectedPlacement}
+            onSelectPlacement={(p) => {
+              setSubmitFailureNotice(null);
+              setSelectedPlacement(p);
+            }}
+            disabled={
+              selectedMatch.bowlingLocked ||
+              Boolean(controlsDisabledReason) ||
+              isDecisionSubmitting
+            }
+            disabledReason={
+              selectedMatch.bowlingLocked
+                ? 'Locked — waiting for batting captain'
+                : controlsDisabledReason
+            }
+          />
+        );
+      }
+
+      return (
+        <section className={styles.compactControlBox} aria-label="Spectator feed status">
+          <div className={styles.ctrlTopBar}>
+            <span className={styles.ctrlTitle}>SPECTATOR FEED</span>
+            <span className={styles.ctrlKeysHint}>READ-ONLY</span>
+          </div>
+          <div className={styles.specBoxGrid}>
+            <div
+              className={`${styles.specBox} ${
+                selectedMatch.battingLocked ? styles.specBoxDone : ''
+              }`}
+            >
+              <span className={styles.specBoxLbl}>{liveInnings.battingTeamCode} BAT</span>
+              <strong>{selectedMatch.battingLocked ? 'LOCKED' : 'CHOOSING…'}</strong>
+            </div>
+            <div
+              className={`${styles.specBox} ${
+                selectedMatch.bowlingLocked ? styles.specBoxDone : ''
+              }`}
+            >
+              <span className={styles.specBoxLbl}>{liveInnings.bowlingTeamCode} BOWL</span>
+              <strong>{selectedMatch.bowlingLocked ? 'LOCKED' : 'CHOOSING…'}</strong>
+            </div>
+          </div>
+        </section>
+      );
+    };
+
+    return (
+      <>
+        <div className={styles.cockpitOneView}>
+          <BroadcastScoreBug
+            match={selectedMatch}
+            innings={displayInnings}
+            dispRuns={dispRuns}
+            dispWickets={dispWickets}
+            dispLegalBalls={dispLegalBalls}
+            visibleBalls={visibleBalls}
+            latestBall={latestBall}
+            totalRevealBatch={batchBalls.length}
+            isRevealingOver={isRevealingOver}
+            strikerPlayer={strikerPlayer}
+            nonStrikerPlayer={nonStrikerPlayer}
+            bowlerPlayer={bowlerPlayer}
+            strikerStats={strikerStats}
+            nonStrikerStats={nonStrikerStats}
+            bowlerStats={bowlerStats}
+            isBattingCaptain={isBattingCaptain}
+            isBowlingCaptain={isBowlingCaptain}
+            isLastOverBowler={isLastOverBowler}
+          />
+          {renderRightConsole()}
+        </div>
+        {renderFooter()}
+      </>
+    );
+  };
 
   return (
     <div className={styles.stageShell}>
-      {/* Top Match & Clock Header */}
-      <div className={styles.topBar}>
-        <div className={styles.matchHeaderMeta}>
-          <div className={styles.matchLabelRow}>
-            <span className={styles.roundTag}>
-              ROUND {selectedMatch.roundNumber} · {selectedMatch.label.toUpperCase()}
+      {/* ONE COMPACT HEADER */}
+      <header className={styles.compactHeader}>
+        <div className={styles.hdrLeft}>
+          <button
+            type="button"
+            className={styles.hdrBrandBtn}
+            onClick={onReturnHome}
+            title="Return to Home"
+          >
+            <span className={styles.brandMark}>
+              BID<span className={styles.brandXi}>XI</span>
             </span>
-          </div>
-          <h2 className={styles.matchTeamsHeading}>
-            {selectedMatch.teamACode} VS {selectedMatch.teamBCode}
-          </h2>
+          </button>
+          <span className={styles.hdrMatchPill}>
+            R{selectedMatch.roundNumber} · {selectedMatch.teamACode} v {selectedMatch.teamBCode}
+          </span>
         </div>
 
-        <div className={styles.topControls}>
-          <div
-            className={`${styles.timerPill} tabular-nums ${
-              roomState.isPaused
-                ? styles.timerPillPaused
-                : isRevealingOver
-                ? styles.timerPillReveal
-                : isUrgent
-                ? styles.timerPillUrgent
-                : ''
-            }`}
-            aria-label="Turn countdown timer"
+        <nav className={styles.hdrTabs} role="tablist" aria-label="Tournament views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'MATCH'}
+            className={`${styles.hdrTab} ${activeTab === 'MATCH' ? styles.hdrTabActive : ''}`}
+            onClick={() => setActiveTab('MATCH')}
           >
-            <IconClock size={14} />
-            <span>
-              {roomState.isPaused
-                ? `PAUSED (${String(secondsLeft).padStart(2, '0')}s)`
-                : isRevealingOver
-                ? `BALLS ${String(secondsLeft).padStart(2, '0')}s`
-                : `${String(secondsLeft).padStart(2, '0')}s`}
-            </span>
-          </div>
+            LIVE
+          </button>
+          {selectedMatch.phase !== 'XI_PREP' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'SCORECARD'}
+              className={`${styles.hdrTab} ${activeTab === 'SCORECARD' ? styles.hdrTabActive : ''}`}
+              onClick={() => setActiveTab('SCORECARD')}
+            >
+              CARD
+            </button>
+          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'STANDINGS'}
+            className={`${styles.hdrTab} ${activeTab === 'STANDINGS' ? styles.hdrTabActive : ''}`}
+            onClick={() => setActiveTab('STANDINGS')}
+          >
+            TABLE
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'FIXTURES'}
+            className={`${styles.hdrTab} ${activeTab === 'FIXTURES' ? styles.hdrTabActive : ''}`}
+            onClick={() => setActiveTab('FIXTURES')}
+          >
+            <span className={styles.hdrTabLong}>FIXTURES</span>
+            <span className={styles.hdrTabShort}>FIX</span>
+          </button>
+        </nav>
+
+        <div className={styles.hdrRight}>
+          {selectedMatch.turnState !== 'COMPLETED' &&
+            (isCaptainInSelectedMatch || (isHost && anyCaptainOffline)) && (
+              <button
+                type="button"
+                className={`${styles.hdrIconBtn} ${iVotedAutoPlay ? styles.hdrIconBtnActive : ''}`}
+                disabled={!wsConnected || !roomClient}
+                title={iVotedAutoPlay ? 'Cancel Auto-Play request' : 'Request Auto-Play Match'}
+                onClick={() => {
+                  setAutoPlayDeclineNotice(null);
+                  roomClient?.autoPlayMatch(selectedMatch.matchId, iVotedAutoPlay);
+                }}
+              >
+                <IconBolt size={13} />
+                <span className={styles.hdrLabelDesktop}>
+                  {iVotedAutoPlay ? 'WAIT' : 'AUTO'}
+                </span>
+              </button>
+            )}
 
           {isHost && (
             <button
               type="button"
-              className={styles.hostPauseBtn}
-              onClick={() => (roomState.isPaused ? roomClient?.resumeTournament() : roomClient?.pauseTournament())}
+              className={styles.hdrIconBtn}
+              title={roomState.isPaused ? 'Resume Tournament' : 'Pause Tournament'}
+              onClick={() =>
+                roomState.isPaused ? roomClient?.resumeTournament() : roomClient?.pauseTournament()
+              }
             >
               {roomState.isPaused ? <IconPlay size={13} /> : <IconPause size={13} />}
-              <span>{roomState.isPaused ? 'RESUME' : 'PAUSE'}</span>
+              <span className={styles.hdrLabelDesktop}>
+                {roomState.isPaused ? 'RESUME' : 'PAUSE'}
+              </span>
             </button>
           )}
+
+          {onOpenSquadPitch && (
+            <button
+              type="button"
+              className={`${styles.hdrIconBtn} ${styles.hdrSquadBtn}`}
+              title="View Squad Pitch"
+              onClick={onOpenSquadPitch}
+            >
+              <IconShield size={13} />
+              <span className={styles.hdrLabelDesktop}>SQUAD</span>
+            </button>
+          )}
+
+          {isSpectating && (
+            <span className={`${styles.bcastPill} ${styles.bcastPillCyan}`}>SPEC</span>
+          )}
+
+          <span className={`${styles.timerPill} ${timerClass} tabular-nums`} aria-label="Match timer">
+            {roomState.isPaused ? (
+              <>
+                <span className={styles.timerPrefixWide}>PAUSE </span>
+                {String(secondsLeft).padStart(2, '0')}s
+              </>
+            ) : isRevealingOver ? (
+              <>
+                <span className={styles.timerPrefixWide}>BALL </span>
+                {String(secondsLeft).padStart(2, '0')}s
+              </>
+            ) : (
+              timerText
+            )}
+          </span>
         </div>
-      </div>
+      </header>
 
-      {/* Stage 3 Navigation Bar */}
-      <div className={styles.stageNavBar} role="tablist" aria-label="Tournament views">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'MATCH'}
-          className={`${styles.stageNavTab} ${activeTab === 'MATCH' ? styles.stageNavTabActive : ''}`}
-          onClick={() => setActiveTab('MATCH')}
-        >
-          <IconBat size={14} />
-          <span>LIVE MATCH</span>
-        </button>
-        {selectedMatch.phase !== 'XI_PREP' && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'SCORECARD'}
-            className={`${styles.stageNavTab} ${activeTab === 'SCORECARD' ? styles.stageNavTabActive : ''}`}
-            onClick={() => setActiveTab('SCORECARD')}
-          >
-            <IconList size={14} />
-            <span>SCORECARD</span>
-          </button>
-        )}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'STANDINGS'}
-          className={`${styles.stageNavTab} ${activeTab === 'STANDINGS' ? styles.stageNavTabActive : ''}`}
-          onClick={() => setActiveTab('STANDINGS')}
-        >
-          <IconTrophy size={14} />
-          <span>STANDINGS</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'FIXTURES'}
-          className={`${styles.stageNavTab} ${activeTab === 'FIXTURES' ? styles.stageNavTabActive : ''}`}
-          onClick={() => setActiveTab('FIXTURES')}
-        >
-          <IconShield size={14} />
-          <span>FIXTURES</span>
-        </button>
-      </div>
-
-      {/* Parallel Round Match Switcher */}
       {activeTab === 'MATCH' && activeMatchesList.length > 1 && (
         <div className={styles.fixtureSwitcher} role="tablist" aria-label="Round matches">
           {activeMatchesList.map((fx) => {
             const active = fx.matchId === selectedMatch.matchId;
-            const includesMe = myTeamCode && (fx.teamACode === myTeamCode || fx.teamBCode === myTeamCode);
+            const includesMe =
+              myTeamCode && (fx.teamACode === myTeamCode || fx.teamBCode === myTeamCode);
             return (
               <button
                 key={fx.matchId}
@@ -1103,8 +1696,9 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
                 className={`${styles.fixtureChip} ${active ? styles.fixtureChipActive : ''}`}
                 onClick={() => setSelectedMatchId(fx.matchId)}
               >
+                <TeamCrest teamCode={fx.teamACode} size={16} />
                 <span>
-                  {fx.teamACode} vs {fx.teamBCode}
+                  {fx.teamACode} v {fx.teamBCode}
                 </span>
                 {includesMe && <span>(YOU)</span>}
               </button>
@@ -1113,21 +1707,20 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         </div>
       )}
 
-      {/* Connection / Restored Pause / Auto-Play Prompt Notices */}
       {!wsConnected && (
         <div className={styles.statusBannerDanger} role="alert">
-          <IconAlert size={16} />
-          <span>Disconnected from server — reconnecting automatically. Unsubmitted XI picks stay saved on this device.</span>
+          <IconAlert size={15} />
+          <span>Disconnected — reconnecting automatically. Unsubmitted choice preserved.</span>
         </div>
       )}
 
       {roomState.isPaused && roomState.restoredPauseNotice && (
         <div className={styles.statusBannerWarn} role="status">
-          <IconAlert size={16} />
+          <IconAlert size={15} />
           <span>
             {isHost
-              ? 'Server restarted and paused active matches. Tap RESUME when players are ready.'
-              : 'Match paused after server restart. Waiting for the host to resume.'}
+              ? 'Server restarted and paused matches. Tap RESUME when ready.'
+              : 'Match paused after server restart. Waiting for host to resume.'}
           </span>
         </div>
       )}
@@ -1147,891 +1740,41 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({
         </div>
       )}
 
-      {/* Stage 3 Accept / Decline Auto-Play Prompt for Opposing Captain */}
-      {selectedMatch.turnState !== 'COMPLETED' && (() => {
-        const iVoted = Boolean(myTeamCode && selectedMatch.autoPlayVotes.includes(myTeamCode));
-        const oppVoted = Boolean(opponentTeamCode && selectedMatch.autoPlayVotes.includes(opponentTeamCode));
-        const ownerA = roomState.teamAssignments[selectedMatch.teamACode];
-        const ownerB = roomState.teamAssignments[selectedMatch.teamBCode];
-        const capAConn = Boolean(ownerA && roomState.participants[ownerA]?.connected);
-        const capBConn = Boolean(ownerB && roomState.participants[ownerB]?.connected);
-        const anyCaptainOffline = !capAConn || !capBConn;
-
-        if (isCaptainInSelectedMatch && oppVoted && !iVoted) {
-          return (
-            <div className={styles.autoPlayPromptBar} role="alertdialog" aria-label="Auto-play request">
-              <div className={styles.autoPlayPromptText}>
-                <IconBolt size={16} />
-                <span>
-                  <strong>{opponentTeamCode}</strong> wants to Auto-Play the rest of this match.
-                </span>
-              </div>
-              <div className={styles.autoPlayPromptActions}>
-                <button
-                  type="button"
-                  className={styles.autoPlayAcceptBtn}
-                  disabled={!wsConnected}
-                  onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, false)}
-                >
-                  <IconCheck size={14} />
-                  <span>ACCEPT</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.autoPlayDeclineBtn}
-                  disabled={!wsConnected}
-                  onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, true)}
-                >
-                  <IconClose size={14} />
-                  <span>DECLINE</span>
-                </button>
-              </div>
-            </div>
-          );
-        }
-
-        if (activeTab !== 'MATCH') return null;
-
-        if (isCaptainInSelectedMatch && iVoted) {
-          return (
-            <div className={styles.autoPlayWaitStrip}>
+      {selectedMatch.turnState !== 'COMPLETED' &&
+        isCaptainInSelectedMatch &&
+        oppVotedAutoPlay &&
+        !iVotedAutoPlay && (
+          <div className={styles.autoPlayPromptBar} role="alertdialog" aria-label="Auto-play request">
+            <div className={styles.autoPlayPromptText}>
+              <IconBolt size={15} />
               <span>
-                AUTO-PLAY REQUESTED · Waiting for {opponentTeamCode} to Accept or Decline…
+                <strong>{opponentTeamCode}</strong> wants to Auto-Play this match.
               </span>
+            </div>
+            <div className={styles.autoPlayActions}>
+              <button
+                type="button"
+                className={styles.autoPlayAcceptBtn}
+                disabled={!wsConnected}
+                onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, false)}
+              >
+                <IconCheck size={13} />
+                <span>ACCEPT</span>
+              </button>
               <button
                 type="button"
                 className={styles.autoPlayDeclineBtn}
                 disabled={!wsConnected}
                 onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, true)}
               >
-                CANCEL
+                <IconClose size={13} />
+                <span>DECLINE</span>
               </button>
-            </div>
-          );
-        }
-
-        return (
-          <div className={styles.autoPlayBar}>
-            {isCaptainInSelectedMatch ? (
-              <button
-                type="button"
-                className={styles.autoPlayTriggerBtn}
-                disabled={!wsConnected || !roomClient}
-                onClick={() => {
-                  setAutoPlayDeclineNotice(null);
-                  roomClient?.autoPlayMatch(selectedMatch.matchId, false);
-                }}
-              >
-                <IconBolt size={14} />
-                <span>REQUEST AUTO-PLAY MATCH</span>
-              </button>
-            ) : isHost ? (
-              <button
-                type="button"
-                className={styles.autoPlayTriggerBtn}
-                disabled={!wsConnected || !roomClient || !anyCaptainOffline}
-                title={
-                  anyCaptainOffline
-                    ? 'Simulate match immediately while a captain is disconnected'
-                    : 'Both captains are online — only captains may auto-play this match'
-                }
-                onClick={() => roomClient?.autoPlayMatch(selectedMatch.matchId, false)}
-              >
-                <IconBolt size={14} />
-                <span>
-                  {anyCaptainOffline
-                    ? 'HOST AUTO-PLAY (CAPTAIN OFFLINE)'
-                    : 'AUTO-PLAY CONTROLLED BY CAPTAINS'}
-                </span>
-              </button>
-            ) : null}
-          </div>
-        );
-      })()}
-
-      {activeTab === 'STANDINGS'
-        ? renderStandingsView()
-        : activeTab === 'FIXTURES'
-        ? renderFixturesView()
-        : activeTab === 'SCORECARD'
-        ? renderScorecardView()
-        : (selectedMatch.turnState === 'XI_PREP' ? (
-        isCaptainInSelectedMatch ? (
-          <>
-            <div className={styles.xiStatusStrip}>
-              <div className={styles.xiRuleChips}>
-                <span className={selectedIds.length === TOURNAMENT_XI_SIZE ? styles.ruleChipOk : styles.ruleChipNeed}>
-                  XI: {selectedIds.length}/{TOURNAMENT_XI_SIZE}
-                </span>
-                <span className={xiValidation.wkCount >= TOURNAMENT_MIN_WK_XI ? styles.ruleChipOk : styles.ruleChipNeed}>
-                  <IconGloves size={12} /> WK: {xiValidation.wkCount}/{TOURNAMENT_MIN_WK_XI}+
-                </span>
-                <span
-                  className={
-                    xiValidation.overseasCount <= TOURNAMENT_MAX_OVERSEAS_XI ? styles.ruleChipOk : styles.ruleChipNeed
-                  }
-                >
-                  <IconPlane size={12} /> OS: {xiValidation.overseasCount}/{TOURNAMENT_MAX_OVERSEAS_XI}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                className={styles.autoFillBtn}
-                disabled={isMyXiServerLocked || isSubmittingCurrentTurn || mySquadPlayers.length < TOURNAMENT_XI_SIZE}
-                onClick={handleAutoFill}
-              >
-                <IconBolt size={14} />
-                <span>AUTO-FILL XI</span>
-              </button>
-            </div>
-
-            <div className={styles.scrollBody}>
-              <div className={styles.twoColGrid}>
-                {/* Selected Batting Order */}
-                <section className={styles.sectionCard} aria-label="Playing XI batting order">
-                  <div className={styles.sectionHeader}>
-                    <h3 className={styles.sectionTitle}>PLAYING XI &amp; BATTING ORDER</h3>
-                    <span className={styles.sectionHint}>
-                      {isMyXiServerLocked ? 'Confirmed by server' : 'Tap ▲ ▼ to set order'}
-                    </span>
-                  </div>
-
-                  {selectedIds.length === 0 ? (
-                    <div className={styles.emptyHint}>
-                      Select 11 players from your squad (min 1 wicketkeeper, max 4 overseas) or tap AUTO-FILL XI.
-                    </div>
-                  ) : (
-                    <div className={styles.playerList}>
-                      {selectedIds.map((pid, idx) => {
-                        const player = playerById.get(pid);
-                        if (!player) return null;
-                        const isWk = isPlayerWicketKeeper(player);
-                        return (
-                          <div key={pid} className={styles.playerRow}>
-                            <div className={styles.playerRowLeft}>
-                              <span className={`${styles.orderSlot} tabular-nums`}>#{idx + 1}</span>
-                              <div className={styles.playerTextGroup}>
-                                <span className={styles.playerName}>{player.name}</span>
-                                <div className={styles.playerMetaRow}>
-                                  <span>{player.subRole || player.role}</span>
-                                  {isWk && <span className={styles.wkBadge}>WK</span>}
-                                  {player.isOverseas && <span className={styles.osBadge}>OS</span>}
-                                  <span className={`${styles.ovrBadge} tabular-nums`}>
-                                    OVR {player.auction.overallRating}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {!isMyXiServerLocked && (
-                              <div className={styles.rowActions}>
-                                <button
-                                  type="button"
-                                  className={styles.tapBtn}
-                                  disabled={isSubmittingCurrentTurn || idx === 0}
-                                  onClick={() => handleMoveOrder(idx, -1)}
-                                  aria-label={`Move ${player.name} up`}
-                                >
-                                  <IconChevronUp size={18} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className={styles.tapBtn}
-                                  disabled={isSubmittingCurrentTurn || idx === selectedIds.length - 1}
-                                  onClick={() => handleMoveOrder(idx, 1)}
-                                  aria-label={`Move ${player.name} down`}
-                                >
-                                  <IconChevronDown size={18} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`${styles.tapBtn} ${styles.tapRemoveBtn}`}
-                                  disabled={isSubmittingCurrentTurn}
-                                  onClick={() => handleRemovePlayer(pid)}
-                                  aria-label={`Remove ${player.name}`}
-                                >
-                                  <IconClose size={16} />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                {/* Bench / Available Squad */}
-                {!isMyXiServerLocked && (
-                  <section className={styles.sectionCard} aria-label="Bench players">
-                    <div className={styles.sectionHeader}>
-                      <h3 className={styles.sectionTitle}>AVAILABLE SQUAD ({benchPlayers.length})</h3>
-                      <span className={styles.sectionHint}>No min batters or bowlers</span>
-                    </div>
-
-                    {benchPlayers.length === 0 ? (
-                      <div className={styles.emptyHint}>All squad players are in your XI.</div>
-                    ) : (
-                      <div className={styles.playerList}>
-                        {benchPlayers.map((player) => {
-                          const isWk = isPlayerWicketKeeper(player);
-                          return (
-                            <div key={player.id} className={styles.playerRow}>
-                              <div className={styles.playerRowLeft}>
-                                <div className={styles.playerTextGroup}>
-                                  <span className={styles.playerName}>{player.name}</span>
-                                  <div className={styles.playerMetaRow}>
-                                    <span>{player.subRole || player.role}</span>
-                                    {isWk && <span className={styles.wkBadge}>WK</span>}
-                                    {player.isOverseas && <span className={styles.osBadge}>OS</span>}
-                                    <span className={`${styles.ovrBadge} tabular-nums`}>
-                                      BAT {player.auction.battingRating} · BOWL {player.auction.bowlingRating}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className={styles.addBenchBtn}
-                                disabled={isSubmittingCurrentTurn || selectedIds.length >= TOURNAMENT_XI_SIZE}
-                                onClick={() => handleAddPlayer(player.id)}
-                              >
-                                + ADD
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                )}
-              </div>
-            </div>
-
-            {/* Sticky Bottom Lock Bar */}
-            <div className={styles.bottomLockBar}>
-              {submitFailureNotice && (
-                <div className={styles.statusBannerDanger} role="alert" style={{ borderRadius: '6px' }}>
-                  <IconAlert size={15} />
-                  <span>{submitFailureNotice}</span>
-                </div>
-              )}
-
-              <div className={styles.bottomLockInner}>
-                <div className={styles.lockStatusMeta}>
-                  <span className={styles.opponentStatusLine}>
-                    {isMyXiServerLocked
-                      ? isOpponentXiServerLocked
-                        ? 'Both Playing XIs locked — launching match…'
-                        : 'Your XI is locked on server. Waiting for opponent captain…'
-                      : isOpponentXiServerLocked
-                      ? 'Opponent captain already locked their XI. Waiting for you.'
-                      : 'Pick 11 players & batting order before timer ends.'}
-                  </span>
-                  {!xiValidation.valid && !isMyXiServerLocked && (
-                    <span className={styles.validationReasonLine}>{xiValidation.reasons[0]}</span>
-                  )}
-                </div>
-
-                {isMyXiServerLocked ? (
-                  <div className={styles.lockedBadge} role="status">
-                    <IconCheck size={16} />
-                    <span>XI LOCKED BY SERVER</span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className={styles.lockCtaBtn}
-                    disabled={
-                      !xiValidation.valid ||
-                      !wsConnected ||
-                      isSubmittingCurrentTurn ||
-                      Boolean(roomState.isPaused)
-                    }
-                    onClick={handleSubmitXI}
-                  >
-                    <IconLock size={16} />
-                    <span>
-                      {isSubmittingCurrentTurn
-                        ? 'CONFIRMING WITH SERVER...'
-                        : `LOCK PLAYING XI`}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </>
-        ) : (
-          /* Spectator / Idle Manager during XI_PREP */
-          <div className={styles.scrollBody}>
-            <div className={styles.infoCenterCard}>
-              <h3 className={styles.sectionTitle}>PLAYING XI PREPARATION IN PROGRESS</h3>
-              <p className={styles.sectionHint} style={{ margin: 0 }}>
-                Captains for {selectedMatch.teamACode} and {selectedMatch.teamBCode} are finalizing their 11-player lineups ({secondsLeft}s remaining).
-              </p>
-              <div className={styles.teamLockGrid}>
-                <div
-                  className={`${styles.teamLockBox} ${
-                    selectedMatch.xiSubmitted.teamA ? styles.teamLockBoxDone : ''
-                  }`}
-                >
-                  <strong>{selectedMatch.teamACode}</strong>
-                  <span className={styles.sectionHint}>
-                    {selectedMatch.xiSubmitted.teamA ? 'XI Locked' : 'Selecting XI...'}
-                  </span>
-                </div>
-                <div
-                  className={`${styles.teamLockBox} ${
-                    selectedMatch.xiSubmitted.teamB ? styles.teamLockBoxDone : ''
-                  }`}
-                >
-                  <strong>{selectedMatch.teamBCode}</strong>
-                  <span className={styles.sectionHint}>
-                    {selectedMatch.xiSubmitted.teamB ? 'XI Locked' : 'Selecting XI...'}
-                  </span>
-                </div>
-              </div>
             </div>
           </div>
-        )
-      ) : (
-        /* Stage 2 Live Match Cockpit & Ball-by-Ball Reveal */
-        (() => {
-          const allBalls = selectedMatch.recentBalls || [];
-          const revealStartMs =
-            selectedMatch.revealEndsAt && allBalls.length > 0
-              ? selectedMatch.revealEndsAt - allBalls.length * REVEAL_MS_PER_BALL
-              : serverNowMs;
-          const revealedCount = isRevealingOver
-            ? Math.max(
-                1,
-                Math.min(allBalls.length, Math.floor((serverNowMs - revealStartMs) / REVEAL_MS_PER_BALL) + 1)
-              )
-            : allBalls.length;
+        )}
 
-          const visibleBalls = allBalls.slice(0, revealedCount);
-          const latestBall = visibleBalls.length > 0 ? visibleBalls[visibleBalls.length - 1] : null;
-          const displayInnings = isRevealingOver
-            ? resolveRevealTargetInnings(selectedMatch, allBalls) ?? activeInnings
-            : activeInnings;
-
-          if (!displayInnings) {
-            return (
-              <div className={styles.scrollBody}>
-                <div className={styles.infoCenterCard}>
-                  <h3 className={styles.sectionTitle}>SYNCING LIVE INNINGS...</h3>
-                </div>
-              </div>
-            );
-          }
-
-          const dispRuns = isRevealingOver && latestBall ? latestBall.scoreAfter : displayInnings.runs;
-          const dispWickets = isRevealingOver && latestBall ? latestBall.wicketsAfter : displayInnings.wickets;
-          const dispLegalBalls = isRevealingOver && latestBall ? latestBall.legalBallsAfter : displayInnings.legalBalls;
-          const runRate =
-            dispLegalBalls > 0 ? ((dispRuns * 6) / dispLegalBalls).toFixed(2) : '0.00';
-
-          const targetRuns = displayInnings.target;
-          const ballsRemainingInInnings = Math.max(0, displayInnings.maxOvers * 6 - dispLegalBalls);
-          const runsNeeded = targetRuns !== null ? Math.max(0, targetRuns - dispRuns) : null;
-          const reqRunRate =
-            runsNeeded !== null && ballsRemainingInInnings > 0
-              ? ((runsNeeded * 6) / ballsRemainingInInnings).toFixed(2)
-              : null;
-
-          const strikerId = isRevealingOver && latestBall ? latestBall.strikerId : displayInnings.strikerId;
-          const nonStrikerId = isRevealingOver && latestBall ? latestBall.nonStrikerId : displayInnings.nonStrikerId;
-          const bowlerId = isRevealingOver && latestBall ? latestBall.bowlerId : displayInnings.activeBowlerId;
-
-          const strikerStats = strikerId ? displayInnings.batters?.[strikerId] : undefined;
-          const nonStrikerStats = nonStrikerId ? displayInnings.batters?.[nonStrikerId] : undefined;
-          const bowlerStats = bowlerId ? displayInnings.bowlers?.[bowlerId] : undefined;
-
-          const strikerPlayer = resolveMatchPlayer(strikerId);
-          const nonStrikerPlayer = resolveMatchPlayer(nonStrikerId);
-          const bowlerPlayer = resolveMatchPlayer(bowlerId);
-
-          const isBattingCaptain = Boolean(myTeamCode && myTeamCode === activeInnings?.battingTeamCode);
-          const isBowlingCaptain = Boolean(myTeamCode && myTeamCode === activeInnings?.bowlingTeamCode);
-          const needsLastBallBatter = Boolean(
-            selectedMatch.turnState === 'OVER_LOCK' &&
-              activeInnings &&
-              (activeInnings.strikerId === null || activeInnings.nonStrikerId === null) &&
-              activeInnings.unusedBatterIds.length > 0
-          );
-
-          const latestOverSummary =
-            selectedMatch.overSummaries.length > 0
-              ? selectedMatch.overSummaries[selectedMatch.overSummaries.length - 1]
-              : null;
-
-          const isDecisionSubmitting = Boolean(currentTurnKey && submittingTurnKey === currentTurnKey);
-
-          return (
-            <div className={styles.scrollBody}>
-              <div className={styles.cockpitStack}>
-                {/* Scoreboard Broadcast Banner */}
-                <section className={styles.scoreboardCard} aria-label="Live score">
-                  <div className={styles.scoreboardTopRow}>
-                    <div className={styles.scoreboardTeamBlock}>
-                      <div className={styles.matchLabelRow}>
-                        <span className={styles.inningsTag}>
-                          {displayInnings.isSuperOver
-                            ? `SUPER OVER ${displayInnings.inningsNumber}`
-                            : displayInnings.inningsNumber === 1
-                            ? '1ST INNINGS'
-                            : '2ND INNINGS · CHASE'}
-                        </span>
-                        <span className={styles.pitchPill}>
-                          {selectedMatch.pitch || 'BALANCED'} PITCH
-                        </span>
-                        {selectedMatch.dewSecondInnings && displayInnings.inningsNumber === 2 && (
-                          <span className={styles.dewPill}>DEW</span>
-                        )}
-                      </div>
-                      <div className={styles.scoreLine}>
-                        <span className={styles.scoreTeamCode}>{displayInnings.battingTeamCode}</span>
-                        <span className={`${styles.scoreMainDigits} tabular-nums`}>
-                          {dispRuns}/{dispWickets}
-                        </span>
-                        <span className={`${styles.scoreOvers} tabular-nums`}>
-                          ({formatOversText(dispLegalBalls)} / {displayInnings.maxOvers} ov)
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className={styles.ratesColumn}>
-                      <span className={`${styles.rateChip} tabular-nums`}>CRR {runRate}</span>
-                      {targetRuns !== null && (
-                        <span className={`${styles.targetChip} tabular-nums`}>
-                          NEED {runsNeeded} OFF {ballsRemainingInInnings}B
-                          {reqRunRate ? ` · RRR ${reqRunRate}` : ''}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Active Crease & Bowler Mini Grid */}
-                  <div className={styles.creaseGrid}>
-                    <div className={styles.creasePlayerBox}>
-                      <span className={styles.creaseRoleLabel}>ON STRIKE *</span>
-                      <span className={styles.creaseName}>
-                        {strikerPlayer?.name || strikerStats?.name || 'Waiting Batter'}
-                      </span>
-                      <span className={`${styles.creaseFigures} tabular-nums`}>
-                        {strikerStats
-                          ? `${strikerStats.runs} (${strikerStats.balls}) · ${strikerStats.fours}x4 ${strikerStats.sixes}x6`
-                          : '0 (0)'}
-                      </span>
-                    </div>
-
-                    <div className={styles.creasePlayerBox}>
-                      <span className={styles.creaseRoleLabel}>NON-STRIKER</span>
-                      <span className={styles.creaseName}>
-                        {nonStrikerPlayer?.name || nonStrikerStats?.name || 'Waiting Batter'}
-                      </span>
-                      <span className={`${styles.creaseFigures} tabular-nums`}>
-                        {nonStrikerStats
-                          ? `${nonStrikerStats.runs} (${nonStrikerStats.balls}) · ${nonStrikerStats.fours}x4 ${nonStrikerStats.sixes}x6`
-                          : '0 (0)'}
-                      </span>
-                    </div>
-
-                    <div className={styles.creasePlayerBox}>
-                      <span className={styles.creaseRoleLabel}>BOWLING ({displayInnings.bowlingTeamCode})</span>
-                      <span className={styles.creaseName}>
-                        {bowlerPlayer?.name || bowlerStats?.name || 'Pick Bowler'}
-                      </span>
-                      <span className={`${styles.creaseFigures} tabular-nums`}>
-                        {bowlerStats
-                          ? `${formatOversText(bowlerStats.legalBalls)}-${bowlerStats.maidens}-${bowlerStats.runsConceded}-${bowlerStats.wickets}`
-                          : '0.0-0-0-0'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Ball-by-Ball Reveal Strip & Live Commentary */}
-                  <div className={styles.overFeedCard}>
-                    <div className={styles.overFeedHeader}>
-                      <span className={styles.overFeedLabel}>
-                        {isRevealingOver
-                          ? `LIVE BALL REVEAL (${revealedCount}/${allBalls.length})`
-                          : visibleBalls.length > 0
-                          ? `OVER ${visibleBalls[0].over} BALLS`
-                          : 'MATCH READY'}
-                      </span>
-                      {latestOverSummary && !isRevealingOver && (
-                        <span className={styles.overSummaryTag}>
-                          Ov {latestOverSummary.overNumber}: {latestOverSummary.runsInOver}r / {latestOverSummary.wicketsInOver}w
-                        </span>
-                      )}
-                    </div>
-
-                    {visibleBalls.length > 0 && (
-                      <div className={styles.ballChipsRow}>
-                        {visibleBalls.map((b, i) => {
-                          const chip = formatBallChip(b);
-                          return (
-                            <span
-                              key={`${b.seq}-${i}`}
-                              className={`${styles.ballChip} ${
-                                chip.tone === 'wicket'
-                                  ? styles.ballChipWicket
-                                  : chip.tone === 'six'
-                                  ? styles.ballChipSix
-                                  : chip.tone === 'four'
-                                  ? styles.ballChipFour
-                                  : chip.tone === 'extra'
-                                  ? styles.ballChipExtra
-                                  : styles.ballChipNormal
-                              } ${isRevealingOver && i === visibleBalls.length - 1 ? styles.ballChipLatest : ''}`}
-                            >
-                              {chip.label}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className={styles.commentaryBox} aria-live="polite">
-                      {latestBall?.commentary ||
-                        (latestOverSummary?.summaryLine
-                          ? latestOverSummary.summaryLine
-                          : 'Both XIs locked — captains submit opening over tactics and bowler.')}
-                    </div>
-                  </div>
-                </section>
-
-                {/* Turn Lock Status Strip */}
-                {selectedMatch.turnState === 'OVER_LOCK' && activeInnings && (
-                  <div className={styles.turnLockStrip}>
-                    <div
-                      className={`${styles.turnSidePill} ${
-                        selectedMatch.battingLocked ? styles.turnSidePillDone : ''
-                      }`}
-                    >
-                      {selectedMatch.battingLocked ? <IconCheck size={14} /> : <IconBat size={14} />}
-                      <span>
-                        {activeInnings.battingTeamCode} BAT:{' '}
-                        {selectedMatch.battingLocked ? 'LOCKED' : 'CHOOSING…'}
-                      </span>
-                    </div>
-                    <div
-                      className={`${styles.turnSidePill} ${
-                        selectedMatch.bowlingLocked ? styles.turnSidePillDone : ''
-                      }`}
-                    >
-                      {selectedMatch.bowlingLocked ? <IconCheck size={14} /> : <IconTarget size={14} />}
-                      <span>
-                        {activeInnings.bowlingTeamCode} BOWL:{' '}
-                        {selectedMatch.bowlingLocked ? 'LOCKED' : 'CHOOSING…'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {submitFailureNotice && (
-                  <div className={styles.statusBannerDanger} role="alert">
-                    <IconAlert size={16} />
-                    <span>{submitFailureNotice}</span>
-                  </div>
-                )}
-
-                {/* Decision Area */}
-                {isRevealingOver ? (
-                  <section className={styles.decisionPanel}>
-                    <div className={styles.waitStateRow}>
-                      <IconFlame size={18} />
-                      <div>
-                        <div className={styles.sectionTitle}>REVEALING OVER BALL BY BALL…</div>
-                        <p className={styles.sectionHint} style={{ margin: 0 }}>
-                          Next tactical decision unlocks in {revealSecondsLeft}s with full 15s/10s clock.
-                        </p>
-                      </div>
-                    </div>
-                  </section>
-                ) : selectedMatch.turnState === 'BATTER_LOCK' && activeInnings ? (
-                  <section className={styles.decisionPanel} aria-label="Next batter selection">
-                    {isBattingCaptain ? (
-                      <>
-                        <div className={styles.panelHeaderRow}>
-                          <h3 className={styles.sectionTitle}>
-                            <IconBat size={15} /> WICKET! SEND NEXT BATTER ({secondsLeft}s)
-                          </h3>
-                          <span className={styles.sectionHint}>
-                            {activeInnings.unusedBatterIds.length} unused in XI
-                          </span>
-                        </div>
-                        <div className={styles.pickListGrid}>
-                          {activeInnings.unusedBatterIds.map((pid) => {
-                            const p = resolveMatchPlayer(pid);
-                            const active = selectedNextBatterId === pid;
-                            return (
-                              <button
-                                key={pid}
-                                type="button"
-                                className={`${styles.pickCardBtn} ${active ? styles.pickCardBtnActive : ''}`}
-                                disabled={isDecisionSubmitting || roomState.isPaused}
-                                onClick={() => {
-                                  setSubmitFailureNotice(null);
-                                  setSelectedNextBatterId(pid);
-                                }}
-                              >
-                                <span className={styles.pickCardName}>{p?.name || pid}</span>
-                                <span className={`${styles.pickCardMeta} tabular-nums`}>
-                                  {p ? `${p.subRole || p.role} · BAT ${p.auction.battingRating} · OVR ${p.auction.overallRating}` : 'XI Batter'}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <button
-                          type="button"
-                          className={styles.lockCtaBtn}
-                          disabled={
-                            isDecisionSubmitting ||
-                            Boolean(roomState.isPaused) ||
-                            !wsConnected ||
-                            !selectedNextBatterId
-                          }
-                          onClick={handleSubmitNextBatter}
-                        >
-                          <IconLock size={16} />
-                          <span>{isDecisionSubmitting ? 'SENDING BATTER...' : 'SEND NEXT BATTER'}</span>
-                        </button>
-                      </>
-                    ) : (
-                      <div className={styles.waitStateRow}>
-                        <IconClock size={18} />
-                        <div>
-                          <div className={styles.sectionTitle}>
-                            WAITING FOR {activeInnings.battingTeamCode} NEXT BATTER ({secondsLeft}s)
-                          </div>
-                          <p className={styles.sectionHint} style={{ margin: 0 }}>
-                            A wicket fell! Batting captain is choosing the next batter.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </section>
-                ) : selectedMatch.turnState === 'OVER_LOCK' && activeInnings ? (
-                  <section className={styles.decisionPanel} aria-label="Over tactics cockpit">
-                    {isBattingCaptain ? (
-                      <>
-                        {selectedMatch.battingLocked ? (
-                          <div className={styles.lockedWaitBox}>
-                            <div className={styles.lockedBadge}>
-                              <IconCheck size={16} />
-                              <span>BATTING TACTIC LOCKED</span>
-                            </div>
-                            <p className={styles.sectionHint} style={{ margin: 0 }}>
-                              {selectedMatch.bowlingLocked
-                                ? 'Both locked — resolving over…'
-                                : `Waiting for ${activeInnings.bowlingTeamCode} bowling plan (${secondsLeft}s)…`}
-                            </p>
-                          </div>
-                        ) : (
-                          <>
-                            <div className={styles.panelHeaderRow}>
-                              <h3 className={styles.sectionTitle}>
-                                <IconBat size={15} /> CHOOSE OVER TACTIC ({activeInnings.battingTeamCode})
-                              </h3>
-                              <span className={styles.sectionHint}>{secondsLeft}s</span>
-                            </div>
-
-                            {needsLastBallBatter && (
-                              <div className={styles.subPickBox}>
-                                <div className={styles.subPickTitle}>
-                                  LAST-BALL WICKET · PICK NEW BATTER ALONGSIDE TACTIC:
-                                </div>
-                                <div className={styles.pickListGrid}>
-                                  {activeInnings.unusedBatterIds.map((pid) => {
-                                    const p = resolveMatchPlayer(pid);
-                                    const active = selectedNextBatterId === pid;
-                                    return (
-                                      <button
-                                        key={pid}
-                                        type="button"
-                                        className={`${styles.pickCardBtn} ${
-                                          active ? styles.pickCardBtnActive : ''
-                                        }`}
-                                        disabled={isDecisionSubmitting || roomState.isPaused}
-                                        onClick={() => setSelectedNextBatterId(pid)}
-                                      >
-                                        <span className={styles.pickCardName}>{p?.name || pid}</span>
-                                        <span className={`${styles.pickCardMeta} tabular-nums`}>
-                                          {p ? `BAT ${p.auction.battingRating}` : 'Batter'}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-
-                            <div className={styles.tacticsGrid}>
-                              {BATTING_TACTICS.map((item) => {
-                                const active = selectedTactic === item.id;
-                                return (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    className={`${styles.tacticCardBtn} ${
-                                      active ? styles.tacticCardBtnActive : ''
-                                    }`}
-                                    disabled={isDecisionSubmitting || roomState.isPaused}
-                                    onClick={() => {
-                                      setSubmitFailureNotice(null);
-                                      setSelectedTactic(item.id);
-                                    }}
-                                  >
-                                    <span className={styles.tacticLabel}>{item.label}</span>
-                                    <span className={styles.tacticHint}>{item.hint}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            <button
-                              type="button"
-                              className={styles.lockCtaBtn}
-                              disabled={
-                                isDecisionSubmitting ||
-                                Boolean(roomState.isPaused) ||
-                                !wsConnected ||
-                                (needsLastBallBatter && !selectedNextBatterId)
-                              }
-                              onClick={() => handleSubmitBatting(needsLastBallBatter)}
-                            >
-                              <IconLock size={16} />
-                              <span>
-                                {isDecisionSubmitting
-                                  ? 'LOCKING TACTIC...'
-                                  : `LOCK ${selectedTactic.toUpperCase()}`}
-                              </span>
-                            </button>
-                          </>
-                        )}
-                      </>
-                    ) : isBowlingCaptain ? (
-                      <>
-                        {selectedMatch.bowlingLocked ? (
-                          <div className={styles.lockedWaitBox}>
-                            <div className={styles.lockedBadge}>
-                              <IconCheck size={16} />
-                              <span>BOWLING PLAN LOCKED</span>
-                            </div>
-                            <p className={styles.sectionHint} style={{ margin: 0 }}>
-                              {selectedMatch.battingLocked
-                                ? 'Both locked — resolving over…'
-                                : `Waiting for ${activeInnings.battingTeamCode} batting tactic (${secondsLeft}s)…`}
-                            </p>
-                          </div>
-                        ) : (
-                          <>
-                            <div className={styles.panelHeaderRow}>
-                              <h3 className={styles.sectionTitle}>
-                                <IconTarget size={15} /> SELECT BOWLER &amp; FIELD ({activeInnings.bowlingTeamCode})
-                              </h3>
-                              <span className={styles.sectionHint}>{secondsLeft}s</span>
-                            </div>
-
-                            <div className={styles.pickListGrid}>
-                              {eligibleBowlers.map((b) => {
-                                const stats = activeInnings.bowlers?.[b.id];
-                                const bowledOv = stats ? formatOversText(stats.legalBalls) : '0.0';
-                                const sim = toSimPlayer(b);
-                                const active = selectedBowlerId === b.id;
-                                const bowledLast = b.id === activeInnings.lastOverBowlerId;
-                                return (
-                                  <button
-                                    key={b.id}
-                                    type="button"
-                                    className={`${styles.pickCardBtn} ${
-                                      active ? styles.pickCardBtnActive : ''
-                                    }`}
-                                    disabled={isDecisionSubmitting || roomState.isPaused}
-                                    onClick={() => {
-                                      setSubmitFailureNotice(null);
-                                      setSelectedBowlerId(b.id);
-                                    }}
-                                  >
-                                    <span className={styles.pickCardName}>
-                                      {b.name} {bowledLast ? '(Last Ov)' : ''}
-                                    </span>
-                                    <span className={`${styles.pickCardMeta} tabular-nums`}>
-                                      {sim.attrs.bowlingKind} · {bowledOv}/{activeInnings.maxBowlerOvers} ov
-                                      {stats ? ` · ${stats.wickets}/${stats.runsConceded}` : ''}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            <div className={styles.plansRow}>
-                              {BOWLING_PLANS.map((plan) => {
-                                const active = selectedPlacement === plan.id;
-                                return (
-                                  <button
-                                    key={plan.id}
-                                    type="button"
-                                    className={`${styles.tacticCardBtn} ${
-                                      active ? styles.tacticCardBtnActive : ''
-                                    }`}
-                                    disabled={isDecisionSubmitting || roomState.isPaused}
-                                    onClick={() => {
-                                      setSubmitFailureNotice(null);
-                                      setSelectedPlacement(plan.id);
-                                    }}
-                                  >
-                                    <span className={styles.tacticLabel}>{plan.label}</span>
-                                    <span className={styles.tacticHint}>{plan.hint}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            <button
-                              type="button"
-                              className={styles.lockCtaBtn}
-                              disabled={
-                                isDecisionSubmitting ||
-                                Boolean(roomState.isPaused) ||
-                                !wsConnected ||
-                                !selectedBowlerId
-                              }
-                              onClick={handleSubmitBowling}
-                            >
-                              <IconLock size={16} />
-                              <span>
-                                {isDecisionSubmitting
-                                  ? 'LOCKING PLAN...'
-                                  : `LOCK BOWLER & ${selectedPlacement.toUpperCase()}`}
-                              </span>
-                            </button>
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      /* Spectator view during live match */
-                      <div className={styles.waitStateRow}>
-                        <IconShield size={18} />
-                        <div>
-                          <div className={styles.sectionTitle}>SPECTATING LIVE OVER ({secondsLeft}s)</div>
-                          <p className={styles.sectionHint} style={{ margin: 0 }}>
-                            Captains lock their over tactic &amp; bowler privately on the server before each over reveals.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </section>
-                ) : null}
-              </div>
-            </div>
-          );
-        })()
-      ))}
+      {renderMainBody()}
     </div>
   );
 };

@@ -83,6 +83,7 @@ export interface MatchPublicState {
   xiPrepEndsAt: number | null;
   turnEndsAt: number | null;
   revealEndsAt?: number | null;
+  revealBallCount?: number;
   pausedRemainingMs: number | null;
   xiSubmitted: { teamA: boolean; teamB: boolean };
   submittedXIs: Record<string, string[]>;
@@ -392,6 +393,7 @@ export type ServerMessage =
       phase: MatchPublicState['phase'];
       turnEndsAt: number | null;
       revealEndsAt?: number | null;
+      revealBallCount?: number;
       battingLocked: boolean;
       bowlingLocked: boolean;
       inningsDelta: MatchInningsDelta;
