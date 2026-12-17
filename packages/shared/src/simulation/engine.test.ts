@@ -2,6 +2,7 @@ import { CANONICAL_PLAYERS } from '../index';
 import {
   buildOptimalLegalXI,
   canFormLegalXI,
+  toSimPlayer,
   validateMatchXI,
 } from './attributes';
 import {
@@ -11,6 +12,7 @@ import {
 } from './commentary';
 import {
   autoSelectBowler,
+  createInningsState,
   createMatchSimulation,
   getActiveInnings,
   getEligibleBowlers,
@@ -656,5 +658,79 @@ describe('Phase 2: Match Simulation Engine & Commentary Tests', () => {
     expect(deathBall.triggeredTraits).toContain('CLUTCH_PERFORMER');
     expect(deathBall.triggeredTraits).toContain('PARTNERSHIP_BREAKER');
     expect(deathBall.triggeredTraits).not.toContain('POWERPLAY_EXPERT');
+  });
+
+  test('autoSelectBowler uses bowlers & all-rounders exclusively when 5 exist, falls back to batters before WK when <5, and punishes non-bowlers realistically', () => {
+    const bowlers4 = CANONICAL_PLAYERS.filter((p) => p.role === 'BOWLER').slice(0, 4);
+    const allRounder1 = CANONICAL_PLAYERS.filter((p) => p.role === 'ALL_ROUNDER').slice(0, 1);
+    const wk1 = CANONICAL_PLAYERS.filter((p) => p.role === 'WICKET_KEEPER').slice(0, 1);
+    const batPool5 = CANONICAL_PLAYERS.filter(
+      (p) => p.role === 'BATTER' && p.auction.bowlingRating <= 30
+    ).slice(0, 7);
+
+    // Case A: Exactly 5 specialists (4 BOWLER + 1 ALL_ROUNDER) + 5 pure BATTER + 1 WK -> ZERO overs by BATTER or WK
+    const fiveBowlXI = {
+      teamCode: 'MI',
+      xi: [...batPool5.slice(0, 5), ...wk1, ...allRounder1, ...bowlers4].map(toSimPlayer),
+    };
+    const mFive = simulateFullMatch({
+      matchId: 'bowl-tier-5',
+      seed: 'bowl-tier-5-seed',
+      teamA: xiA,
+      teamB: fiveBowlXI,
+      battingFirstCode: 'CSK',
+    });
+    for (const [bId, bStat] of Object.entries(mFive.innings1.bowlers)) {
+      const p = fiveBowlXI.xi.find((x) => x.id === bId)!;
+      if (p.role === 'BATTER' || p.role === 'WICKET_KEEPER') {
+        expect(bStat.legalBalls).toBe(0);
+      }
+    }
+
+    // Case B: Only 3 specialists (2 BOWLER + 1 ALL_ROUNDER) + 7 pure BATTERs + 1 WK -> specialists bowl 4 overs each (72 balls), BATTERs bowl remaining overs, WK bowls 0
+    const threeBowlXI = {
+      teamCode: 'MI',
+      xi: [...batPool5.slice(0, 7), ...wk1, ...allRounder1, ...bowlers4.slice(0, 2)].map(toSimPlayer),
+    };
+    const mThree = simulateFullMatch({
+      matchId: 'bowl-tier-3',
+      seed: 'bowl-tier-3-seed',
+      teamA: xiA,
+      teamB: threeBowlXI,
+      battingFirstCode: 'CSK',
+    });
+    expect(mThree.innings1.legalBalls).toBeGreaterThanOrEqual(84);
+    for (const p of threeBowlXI.xi) {
+      const bBalls = mThree.innings1.bowlers[p.id]?.legalBalls ?? 0;
+      if ((p.role === 'BOWLER' || p.role === 'ALL_ROUNDER') && mThree.innings1.legalBalls === 120) {
+        expect(bBalls).toBe(24);
+      }
+      if (p.role === 'WICKET_KEEPER') {
+        expect(bBalls).toBe(0);
+      }
+    }
+
+    // Case C: Emergency non-bowler gets punished at higher economy & takes far fewer wickets than elite bowler across 120 overs
+    const bumrah = CANONICAL_PLAYERS.find((p) => p.name === 'Jasprit Bumrah')!;
+    const rohit = CANONICAL_PLAYERS.find((p) => p.name === 'Rohit Sharma')!;
+    let specRuns = 0;
+    let specWkts = 0;
+    let nonSpecRuns = 0;
+    let nonSpecWkts = 0;
+    for (let i = 0; i < 40; i++) {
+      const simSpec = createMatchSimulation({ matchId: `sp-${i}`, seed: `cmp-${i}`, teamA: xiA, teamB: xiB, battingFirstCode: 'CSK' });
+      simSpec.innings1 = createInningsState({ inningsNumber: 1, isSuperOver: false, battingTeam: xiA, bowlingTeam: { teamCode: 'MI', xi: [toSimPlayer(bumrah), ...fiveBowlXI.xi.slice(0, 10)] }, target: null });
+      const rSpec = simulateOverSegment(simSpec, { tactic: 'Drive', bowlerId: bumrah.id, placement: 'Balanced' });
+      specRuns += rSpec.balls.reduce((s, b) => s + b.runsTotal, 0);
+      specWkts += rSpec.balls.filter((b) => b.isWicket).length;
+
+      const simNon = createMatchSimulation({ matchId: `ns-${i}`, seed: `cmp-${i}`, teamA: xiA, teamB: xiB, battingFirstCode: 'CSK' });
+      simNon.innings1 = createInningsState({ inningsNumber: 1, isSuperOver: false, battingTeam: xiA, bowlingTeam: { teamCode: 'MI', xi: [toSimPlayer(rohit), ...fiveBowlXI.xi.slice(0, 10)] }, target: null });
+      const rNon = simulateOverSegment(simNon, { tactic: 'Drive', bowlerId: rohit.id, placement: 'Balanced' });
+      nonSpecRuns += rNon.balls.reduce((s, b) => s + b.runsTotal, 0);
+      nonSpecWkts += rNon.balls.filter((b) => b.isWicket).length;
+    }
+    expect(nonSpecRuns).toBeGreaterThan(specRuns);
+    expect(specWkts).toBeGreaterThan(nonSpecWkts);
   });
 });

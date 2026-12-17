@@ -370,6 +370,7 @@ export class RoomClient {
       case 'TEAM_UNCLAIMED':
       case 'HOST_CHANGED':
       case 'SET_VOTING_STATE':
+      case 'UNSOLD_VOTING_STATE':
       case 'NEXT_SET_QUEUED':
       case 'LOT_STARTED':
       case 'LOT_SOLD':
@@ -377,6 +378,7 @@ export class RoomClient {
       case 'TEAM_XI_WARNING':
       case 'TOURNAMENT_ROUND_STARTED':
       case 'MATCH_XI_LOCKED':
+      case 'MATCH_TOSS_READY':
       case 'MATCH_STARTED':
       case 'MATCH_TURN_LOCKED':
       case 'MATCH_OVER_RESULT':

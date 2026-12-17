@@ -250,26 +250,37 @@ export function getMatchPhaseForOver(overOneBased: number): MatchPhase {
   return 'DEATH';
 }
 
+function getBowlerRolePriority(player: SimPlayer): number {
+  if (player.role === 'BOWLER') return 4;
+  if (player.role === 'ALL_ROUNDER') return 3;
+  if (player.role === 'BATTER' && player.attrs.canBowl) return 2;
+  if (player.role === 'BATTER') return 1;
+  return 0;
+}
+
 export function getEligibleBowlersForInnings(
   bowlingXI: ReadonlyArray<SimPlayer>,
   innings: Pick<InningsState, 'isSuperOver' | 'lastOverBowlerId' | 'maxBowlerOvers' | 'bowlers'>
 ): SimPlayer[] {
   const maxBalls = innings.maxBowlerOvers * 6;
   const notConsecutive = (p: SimPlayer) => innings.isSuperOver || p.id !== innings.lastOverBowlerId;
-
-  const credible = bowlingXI.filter((p) => {
-    if (!p.attrs.canBowl || !notConsecutive(p)) return false;
+  const hasQuotaLeft = (p: SimPlayer) => {
     const stats = innings.bowlers[p.id];
     return !stats || stats.legalBalls < maxBalls;
-  });
+  };
+
+  // Tier 1: All specialist bowlers & all-rounders (plus genuine part-time batters with canBowl)
+  const credible = bowlingXI.filter((p) => p.attrs.canBowl && notConsecutive(p) && hasQuotaLeft(p));
   if (credible.length > 0) return credible;
 
-  // Emergency fallback when <5 canBowl players exist or remaining bowler bowled last over
-  return bowlingXI.filter((p) => {
-    if (!notConsecutive(p)) return false;
-    const stats = innings.bowlers[p.id];
-    return !stats || stats.legalBalls < maxBalls;
-  });
+  // Tier 2: Emergency non-wicketkeeper batters when bowlers/all-rounders are exhausted or absent
+  const nonWkBatters = bowlingXI.filter(
+    (p) => !p.attrs.isKeeper && p.role !== 'WICKET_KEEPER' && notConsecutive(p) && hasQuotaLeft(p)
+  );
+  if (nonWkBatters.length > 0) return nonWkBatters;
+
+  // Tier 3: Last-resort fallback (e.g., if only keepers remain)
+  return bowlingXI.filter((p) => notConsecutive(p) && hasQuotaLeft(p));
 }
 
 export function getEligibleBowlers(state: MatchSimState, innings: InningsState): SimPlayer[] {
@@ -279,32 +290,95 @@ export function getEligibleBowlers(state: MatchSimState, innings: InningsState):
 
 export function autoSelectBowler(state: MatchSimState, innings: InningsState): SimPlayer {
   const eligible = getEligibleBowlers(state, innings);
+  const bowlingTeam = getTeamSetup(state, innings.bowlingTeamCode);
   const overNum = Math.floor(innings.legalBalls / 6) + 1;
   const phase = getMatchPhaseForOver(overNum);
+  const remOvers = Math.max(1, innings.maxOvers - Math.floor(innings.legalBalls / 6));
+  const nextRemOvers = Math.max(0, remOvers - 1);
+  const maxBalls = innings.maxBowlerOvers * 6;
+
+  // Specialist pool (BOWLER / ALL_ROUNDER) used to prevent unnecessary emergency batter overs
+  const specialistBowlers = bowlingTeam.xi.filter(
+    (p) => p.role === 'BOWLER' || p.role === 'ALL_ROUNDER' || p.attrs.canBowl
+  );
+
+  const deliverableSpecialistOversAfter = (pickedId: string): number => {
+    if (nextRemOvers <= 0) return 0;
+    let total = 0;
+    for (const sp of specialistBowlers) {
+      const usedOvers = Math.floor((innings.bowlers[sp.id]?.legalBalls ?? 0) / 6);
+      const remQuota = Math.max(0, innings.maxBowlerOvers - usedOvers - (sp.id === pickedId ? 1 : 0));
+      const maxNoConsec = sp.id === pickedId ? Math.floor(nextRemOvers / 2) : Math.ceil(nextRemOvers / 2);
+      total += Math.min(remQuota, maxNoConsec);
+    }
+    return total;
+  };
+
+  const remQuota = (p: SimPlayer) => {
+    const used = Math.floor((innings.bowlers[p.id]?.legalBalls ?? 0) / 6);
+    return Math.max(0, innings.maxBowlerOvers - used);
+  };
+
+  // Current max specialist overs feasible without consecutive overs after *best* choice
+  const bestDeliverableAfter = eligible.reduce(
+    (best, c) => Math.max(best, deliverableSpecialistOversAfter(c.id)),
+    0
+  );
+  const feasibleToCoverAllSpecialist =
+    !innings.isSuperOver && bestDeliverableAfter >= nextRemOvers;
 
   return [...eligible].sort((a, b) => {
+    // 1. Keep future overs covered by specialists without creating consecutive-over deadlocks
+    const aCoversAll = deliverableSpecialistOversAfter(a.id) >= nextRemOvers;
+    const bCoversAll = deliverableSpecialistOversAfter(b.id) >= nextRemOvers;
+    if (feasibleToCoverAllSpecialist && aCoversAll !== bCoversAll) {
+      return aCoversAll ? -1 : 1;
+    }
+
+    // 2. Strict role priority: BOWLER (4) -> ALL_ROUNDER (3) -> canBowl BATTER (2) -> BATTER (1) -> WK (0)
+    //    Within Specialist tiers, AI prefers BOWLER & ALL_ROUNDER over any non-specialist BATTER
+    const aTier = getBowlerRolePriority(a);
+    const bTier = getBowlerRolePriority(b);
+    if (aTier !== bTier) {
+      // Allow ALL_ROUNDER to share middle overs with BOWLERs when both are specialists, while keeping BATTER strictly below both
+      const aSpec = aTier >= 3;
+      const bSpec = bTier >= 3;
+      if (!aSpec || !bSpec) {
+        return bTier - aTier;
+      }
+    }
+
     const aStats = innings.bowlers[a.id];
     const bStats = innings.bowlers[b.id];
     const aBalls = aStats?.legalBalls ?? 0;
     const bBalls = bStats?.legalBalls ?? 0;
 
-    let aScore = (a.attrs.bowlAccuracy * 0.55 + a.attrs.bowlStrike * 0.45);
-    let bScore = (b.attrs.bowlAccuracy * 0.55 + b.attrs.bowlStrike * 0.45);
+    let aScore = a.attrs.bowlAccuracy * 0.52 + a.attrs.bowlStrike * 0.48;
+    let bScore = b.attrs.bowlAccuracy * 0.52 + b.attrs.bowlStrike * 0.48;
+
+    // Slight natural preference for frontline BOWLERs over ALL_ROUNDERs
+    if (a.role === 'BOWLER') aScore += 5;
+    if (b.role === 'BOWLER') bScore += 5;
 
     if (phase === 'POWERPLAY') {
-      if (a.attrs.bowlingKind === 'PACE') aScore += 4;
-      if (b.attrs.bowlingKind === 'PACE') bScore += 4;
+      if (a.attrs.bowlingKind === 'PACE') aScore += 5;
+      if (b.attrs.bowlingKind === 'PACE') bScore += 5;
     } else if (phase === 'MIDDLE') {
-      if (a.attrs.bowlingKind === 'SPIN') aScore += state.pitch === 'SPIN_FRIENDLY' ? 8 : 3.5;
-      if (b.attrs.bowlingKind === 'SPIN') bScore += state.pitch === 'SPIN_FRIENDLY' ? 8 : 3.5;
+      if (a.attrs.bowlingKind === 'SPIN') aScore += state.pitch === 'SPIN_FRIENDLY' ? 8 : 4;
+      if (b.attrs.bowlingKind === 'SPIN') bScore += state.pitch === 'SPIN_FRIENDLY' ? 8 : 4;
+      // Preserve premier death specialists (e.g. Bumrah) from exhausting all 4 overs before Death
+      if (a.attrs.deathSkill >= 84 && aBalls >= 12) aScore -= 9;
+      if (b.attrs.deathSkill >= 84 && bBalls >= 12) bScore -= 9;
     } else {
-      aScore = aScore * 0.4 + a.attrs.deathSkill * 0.65;
-      bScore = bScore * 0.4 + b.attrs.deathSkill * 0.65;
+      aScore = aScore * 0.35 + a.attrs.deathSkill * 0.68;
+      bScore = bScore * 0.35 + b.attrs.deathSkill * 0.68;
     }
 
-    // Gentle nudge to avoid leaving top bowler unused late while preserving best death overs
-    if (phase !== 'DEATH' && aBalls >= 18) aScore -= 3;
-    if (phase !== 'DEATH' && bBalls >= 18) bScore -= 3;
+    // Prevent leaving an eligible specialist completely unbowled into Death trap
+    if (phase === 'MIDDLE' && remQuota(a) >= Math.ceil(remOvers / 2)) aScore += 4;
+    if (phase === 'MIDDLE' && remQuota(b) >= Math.ceil(remOvers / 2)) bScore += 4;
+    if (phase !== 'DEATH' && aBalls >= maxBalls - 6) aScore -= 4;
+    if (phase !== 'DEATH' && bBalls >= maxBalls - 6) bScore -= 4;
 
     return bScore - aScore;
   })[0];
@@ -720,8 +794,12 @@ function simulateSingleDelivery(
 
   // 2. Stage 1: Extras Check (Wide / No-Ball)
   // Baseline ~2.7% wide, ~0.55% no-ball -> keeps total extras (~3.8% w/ byes & LB) cleanly in 3%-5% target!
-  let wideProb = 0.0255 - (bowler.attrs.bowlAccuracy - 68) * 0.00022;
-  let noBallProb = 0.0052 - (bowler.attrs.bowlAccuracy - 68) * 0.00008;
+  let wideProb = 0.0255 - (bowler.attrs.bowlAccuracy - 68) * 0.00024;
+  let noBallProb = 0.0052 - (bowler.attrs.bowlAccuracy - 68) * 0.00009;
+  if (!bowler.attrs.canBowl) {
+    wideProb += 0.012;
+    noBallProb += 0.004;
+  }
   if (innings.inningsNumber === 2 && state.dewSecondInnings) {
     wideProb += 0.004;
   }
@@ -967,6 +1045,15 @@ function simulateSingleDelivery(
   wFour *= Math.exp(0.23 * skillDelta + 0.11 * powerDelta);
   wSix *= Math.exp(0.27 * skillDelta + 0.16 * powerDelta);
   wWicket *= Math.exp(-0.30 * skillDelta) * (1 + fieldingFactor * 0.12);
+
+  // Non-credible emergency bowlers (pure batters / keepers forced to bowl) get punished realistically
+  if (!bowler.attrs.canBowl) {
+    wDot *= 0.64;
+    wOne *= 0.92;
+    wFour *= 1.52;
+    wSix *= 1.72;
+    wWicket *= 0.38;
+  }
 
   // Pick outcome
   const outcomes: Array<'DOT' | 'ONE' | 'TWO' | 'THREE' | 'FOUR' | 'SIX' | 'WICKET'> = [
