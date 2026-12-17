@@ -9,6 +9,7 @@ import {
   TeamRatingResult,
   TeamRoster,
   TeamXIWarning,
+  UnsoldVotingState,
 } from './protocol';
 import type { RoomTournamentEligibilityResult } from '../tournament/eligibility';
 import type { TournamentState } from '../tournament/types';
@@ -65,6 +66,7 @@ export interface WireRoomState {
   pausedRemainingMs?: number | null;
   lastTimerConfigUpdatedAt?: number | null;
   setVotingState?: SetVotingState | null;
+  unsoldVotingState?: UnsoldVotingState | null;
   queuedNextSet?: string | null;
   upcomingSets?: string[];
   upcomingPlayerIds?: string[];

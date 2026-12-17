@@ -22,6 +22,7 @@ import {
   createMatchSimulation,
   createTournamentState,
   extractMatchFixtureResult,
+  extractMatchScorecardSnapshot,
   getActiveInnings,
   getTeamSetup,
   recordTournamentMatchResult,
@@ -128,7 +129,7 @@ let trn = createTournamentState({
   tournamentId: 'TEST-T1',
   teamCodes: ['CSK', 'RCB', 'KKR', 'MI'],
 });
-trn = recordTournamentMatchResult(trn, trn.fixtures[0].matchId, match1Result);
+trn = recordTournamentMatchResult(trn, trn.fixtures[0].matchId, match1Result, extractMatchScorecardSnapshot(sim));
 
 const fx1 = trn.fixtures[1];
 const xiMap: Record<string, typeof cskXI> = { CSK: cskXI, MI: miXI, RCB: rcbXI, KKR: kkrXI };
@@ -151,7 +152,7 @@ while (sim2.phase !== 'COMPLETED') {
   const nb = inn.strikerId && inn.nonStrikerId ? undefined : autoSelectNextBatter(inn, bt) ?? undefined;
   simulateOverSegment(sim2, { ...dec, nextBatterId: nb });
 }
-trn = recordTournamentMatchResult(trn, fx1.matchId, extractMatchFixtureResult(sim2));
+trn = recordTournamentMatchResult(trn, fx1.matchId, extractMatchFixtureResult(sim2), extractMatchScorecardSnapshot(sim2));
 trn.fixtures[2].status = 'IN_PROGRESS';
 
 const fx2 = trn.fixtures[2];
@@ -188,6 +189,8 @@ function makePublicMatch(
     isPlayoff: false,
     pitch: s.pitch,
     dewSecondInnings: s.dewSecondInnings,
+    tossWinnerCode: s.battingFirstCode,
+    tossDecision: 'BAT',
     battingFirstCode: s.battingFirstCode,
     bowlingFirstCode: s.bowlingFirstCode,
     xiPrepEndsAt: null,
@@ -295,7 +298,18 @@ function buildScenario(scenario: TestScenario): {
   const rs: RoomState = { ...baseRoomState };
 
   if (scenario === 'toss') {
-    const m = makePublicMatch(simOpeners);
+    const m = makePublicMatch(simOpeners, {
+      turnState: 'TOSS',
+      phase: 'TOSS',
+      turnId: 1,
+      tossWinnerCode: 'CSK',
+      tossDecision: null,
+      battingFirstCode: null,
+      bowlingFirstCode: null,
+      innings1: null,
+      innings2: null,
+      turnEndsAt: Date.now() + 14000,
+    });
     rs.activeMatches = { [m.matchId]: m };
     return { user: userCSK, roomState: rs, wsConnected: true };
   }

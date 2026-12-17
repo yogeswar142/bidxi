@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   MatchInningsPublicState,
   MatchPublicState,
@@ -8,15 +8,19 @@ import {
 import styles from './TournamentUI.module.css';
 import { TeamCrest } from './TeamCrest';
 import {
+  computeTournamentCapLeaderboards,
   formatOversText,
+  formatPitchLabel,
   formatStandingNrr,
   formatTeamScoreSummary,
   resolveAuthoritativeInnings,
 } from './tournamentFormatters';
-import { IconTrophy } from '../icons/BidIcons';
+import { IconClose, IconTrophy } from '../icons/BidIcons';
 
 interface ScorecardViewProps {
   match: MatchPublicState | null;
+  onClose?: (() => void) | null;
+  closeLabel?: string | null;
 }
 
 const InningsCard: React.FC<{ title: string; inn: MatchInningsPublicState }> = ({ title, inn }) => {
@@ -140,10 +144,88 @@ const InningsCard: React.FC<{ title: string; inn: MatchInningsPublicState }> = (
   );
 };
 
-export const ScorecardScrollView: React.FC<ScorecardViewProps> = ({ match }) => {
+export const ScorecardScrollView: React.FC<ScorecardViewProps> = ({
+  match,
+  onClose,
+  closeLabel,
+}) => {
+  const renderTopBanner = () => {
+    if (!match) return null;
+    return (
+      <section className={styles.scorecardSummaryBar} aria-label="Match scorecard header">
+        <div className={styles.scSumTopRow}>
+          <div className={styles.scSumMeta}>
+            <span className={styles.bcastPill}>
+              R{match.roundNumber} · {match.label.toUpperCase()}
+            </span>
+            <span className={`${styles.bcastPill} ${styles.bcastPillCyan}`}>
+              {match.result ? 'FINAL SCORECARD' : 'LIVE SCORECARD'}
+            </span>
+            {match.pitch && (
+              <span className={styles.scSumPitch}>
+                {formatPitchLabel(match.pitch)} PITCH
+                {match.tossWinnerCode && match.tossDecision
+                  ? ` · ${match.tossWinnerCode} WON TOSS & CHOSE ${match.tossDecision}`
+                  : ''}
+              </span>
+            )}
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              className={styles.scorecardCloseBtn}
+              onClick={onClose}
+              aria-label={closeLabel ? `Close scorecard — ${closeLabel}` : 'Close scorecard'}
+              title={closeLabel || 'Close scorecard'}
+            >
+              {closeLabel && <span className={styles.scCloseText}>{closeLabel}</span>}
+              <IconClose size={16} />
+            </button>
+          )}
+        </div>
+
+        {match.result ? (
+          <div className={styles.scResultStrip}>
+            <div className={styles.scResultTeams}>
+              <div className={styles.scTeamScoreItem}>
+                <TeamCrest teamCode={match.teamACode} size={22} />
+                <strong>{match.teamACode}</strong>
+                <span className="tabular-nums">{formatTeamScoreSummary(match.result.teamAScore)}</span>
+              </div>
+              <span className={styles.fxVs}>VS</span>
+              <div className={styles.scTeamScoreItem}>
+                <TeamCrest teamCode={match.teamBCode} size={22} />
+                <strong>{match.teamBCode}</strong>
+                <span className="tabular-nums">{formatTeamScoreSummary(match.result.teamBScore)}</span>
+              </div>
+            </div>
+            <div className={styles.scResultVerdict}>
+              <strong>{match.result.marginText}</strong>
+              {match.result.playerOfMatchName && (
+                <span className={styles.fxPotm}>
+                  <IconTrophy size={13} />
+                  <span>POTM: {match.result.playerOfMatchName}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className={styles.scLiveTitle}>
+            <TeamCrest teamCode={match.teamACode} size={22} />
+            <strong>{match.teamACode}</strong>
+            <span className={styles.fxVs}>VS</span>
+            <TeamCrest teamCode={match.teamBCode} size={22} />
+            <strong>{match.teamBCode}</strong>
+          </div>
+        )}
+      </section>
+    );
+  };
+
   if (!match || !match.innings1) {
     return (
       <div className={styles.longScrollBody}>
+        {renderTopBanner()}
         <div className={styles.scrollCardSection}>
           <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '18px' }}>
             MATCH SCORECARD
@@ -158,6 +240,7 @@ export const ScorecardScrollView: React.FC<ScorecardViewProps> = ({ match }) => 
 
   return (
     <div className={styles.longScrollBody}>
+      {renderTopBanner()}
       <InningsCard title="1ST INNINGS" inn={match.innings1} />
       {match.innings2 && <InningsCard title="2ND INNINGS" inn={match.innings2} />}
       {match.superOver1 && <InningsCard title="SUPER OVER 1" inn={match.superOver1} />}
@@ -201,7 +284,15 @@ interface StandingsViewProps {
 }
 
 export const StandingsScrollView: React.FC<StandingsViewProps> = ({ roomState, myTeamCode }) => {
+  const [tableScope, setTableScope] = useState<'TEAMS' | 'PLAYERS'>('TEAMS');
+  const [capFilter, setCapFilter] = useState<'BOTH' | 'ORANGE' | 'PURPLE'>('BOTH');
+
   const standings = roomState.tournament?.standings || [];
+  const { orangeCap, purpleCap } = useMemo(
+    () => computeTournamentCapLeaderboards(roomState),
+    [roomState]
+  );
+
   if (standings.length === 0) {
     return (
       <div className={styles.longScrollBody}>
@@ -219,67 +310,267 @@ export const StandingsScrollView: React.FC<StandingsViewProps> = ({ roomState, m
 
   return (
     <div className={styles.longScrollBody}>
-      <section className={styles.scrollCardSection} aria-label="Tournament points table">
-        <div className={styles.scrollCardHdr}>
-          <div className={styles.scrollCardTeam}>
-            <IconTrophy size={16} />
-            <h3>POINTS TABLE · {roomState.tournament?.format.replace(/_/g, ' ')}</h3>
-          </div>
-          <span className={styles.bcastPill}>
-            {roomState.tournament?.phase === 'COMPLETED' ? 'FINAL' : roomState.tournament?.phase}
-          </span>
+      <div className={styles.tableModeBar}>
+        <div className={styles.tableSubSwitch} role="tablist" aria-label="Standings category">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tableScope === 'TEAMS'}
+            className={`${styles.tableSubBtn} ${tableScope === 'TEAMS' ? styles.tableSubBtnActive : ''}`}
+            onClick={() => setTableScope('TEAMS')}
+          >
+            TEAMS
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tableScope === 'PLAYERS'}
+            className={`${styles.tableSubBtn} ${tableScope === 'PLAYERS' ? styles.tableSubBtnActive : ''}`}
+            onClick={() => setTableScope('PLAYERS')}
+          >
+            PLAYERS
+          </button>
         </div>
 
-        <div className={styles.tableWrap}>
-          <table className={styles.bcastTable}>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>TEAM</th>
-                <th>P</th>
-                <th>W</th>
-                <th>L</th>
-                <th>T</th>
-                <th>PTS</th>
-                <th>NRR</th>
-              </tr>
-            </thead>
-            <tbody>
-              {standings.map((row) => {
-                const isMine = row.teamCode === myTeamCode;
-                return (
-                  <tr
-                    key={row.teamCode}
-                    className={`${isMine ? styles.rowMine : ''} ${
-                      row.qualified ? styles.rowQualified : ''
-                    }`}
-                  >
-                    <td className="tabular-nums">{row.rank}</td>
-                    <td>
-                      <div className={styles.tblTeam}>
-                        <TeamCrest teamCode={row.teamCode} size={20} />
-                        <strong>{row.teamCode}</strong>
-                        {isMine && <span className={styles.youTag}>YOU</span>}
-                        {row.qualified && <span className={styles.qualifyTag}>Q</span>}
-                      </div>
-                    </td>
-                    <td className="tabular-nums">{row.played}</td>
-                    <td className="tabular-nums">{row.won}</td>
-                    <td className="tabular-nums">{row.lost}</td>
-                    <td className="tabular-nums">{row.tied}</td>
-                    <td className={`${styles.numGold} tabular-nums`}>{row.points}</td>
-                    <td
-                      className={`${row.nrr >= 0 ? styles.nrrPos : styles.nrrNeg} tabular-nums`}
+        {tableScope === 'PLAYERS' && (
+          <div className={styles.capFilterRow} role="tablist" aria-label="Cap leaderboard filter">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={capFilter === 'BOTH'}
+              className={`${styles.capFilterBtn} ${capFilter === 'BOTH' ? styles.capFilterBtnActive : ''}`}
+              onClick={() => setCapFilter('BOTH')}
+            >
+              BOTH
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={capFilter === 'ORANGE'}
+              className={`${styles.capFilterBtn} ${capFilter === 'ORANGE' ? styles.capFilterOrangeActive : ''}`}
+              onClick={() => setCapFilter('ORANGE')}
+            >
+              ORANGE CAP
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={capFilter === 'PURPLE'}
+              className={`${styles.capFilterBtn} ${capFilter === 'PURPLE' ? styles.capFilterPurpleActive : ''}`}
+              onClick={() => setCapFilter('PURPLE')}
+            >
+              PURPLE CAP
+            </button>
+          </div>
+        )}
+      </div>
+
+      {tableScope === 'TEAMS' ? (
+        <section className={styles.scrollCardSection} aria-label="Tournament points table">
+          <div className={styles.scrollCardHdr}>
+            <div className={styles.scrollCardTeam}>
+              <IconTrophy size={16} />
+              <h3>POINTS TABLE · {roomState.tournament?.format.replace(/_/g, ' ')}</h3>
+            </div>
+            <span className={styles.bcastPill}>
+              {roomState.tournament?.phase === 'COMPLETED' ? 'FINAL' : roomState.tournament?.phase}
+            </span>
+          </div>
+
+          <div className={styles.tableWrap}>
+            <table className={styles.bcastTable}>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>TEAM</th>
+                  <th>P</th>
+                  <th>W</th>
+                  <th>L</th>
+                  <th>T</th>
+                  <th>PTS</th>
+                  <th>NRR</th>
+                </tr>
+              </thead>
+              <tbody>
+                {standings.map((row) => {
+                  const isMine = row.teamCode === myTeamCode;
+                  return (
+                    <tr
+                      key={row.teamCode}
+                      className={`${isMine ? styles.rowMine : ''} ${
+                        row.qualified ? styles.rowQualified : ''
+                      }`}
                     >
-                      {formatStandingNrr(row.nrr)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                      <td className="tabular-nums">{row.rank}</td>
+                      <td>
+                        <div className={styles.tblTeam}>
+                          <TeamCrest teamCode={row.teamCode} size={20} />
+                          <strong>{row.teamCode}</strong>
+                          {isMine && <span className={styles.youTag}>YOU</span>}
+                          {row.qualified && <span className={styles.qualifyTag}>Q</span>}
+                        </div>
+                      </td>
+                      <td className="tabular-nums">{row.played}</td>
+                      <td className="tabular-nums">{row.won}</td>
+                      <td className="tabular-nums">{row.lost}</td>
+                      <td className="tabular-nums">{row.tied}</td>
+                      <td className={`${styles.numGold} tabular-nums`}>{row.points}</td>
+                      <td
+                        className={`${row.nrr >= 0 ? styles.nrrPos : styles.nrrNeg} tabular-nums`}
+                      >
+                        {formatStandingNrr(row.nrr)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
+        <>
+          {(capFilter === 'BOTH' || capFilter === 'ORANGE') && (
+            <section
+              className={`${styles.scrollCardSection} ${styles.orangeCapCard}`}
+              aria-label="Orange Cap leaderboard"
+            >
+              <div className={styles.scrollCardHdr}>
+                <div className={styles.scrollCardTeam}>
+                  <span className={styles.capBadgeOrange}>ORANGE CAP</span>
+                  <h3>TOP 10 RUN SCORERS</h3>
+                </div>
+                <span className="tabular-nums" style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
+                  {orangeCap.length} ranked
+                </span>
+              </div>
+
+              {orangeCap.length === 0 ? (
+                <p className={styles.mutedText} style={{ margin: 0 }}>
+                  Runs leaderboard updates once play begins.
+                </p>
+              ) : (
+                <div className={styles.tableWrap}>
+                  <table className={styles.bcastTable}>
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>PLAYER</th>
+                        <th>INN</th>
+                        <th>RUNS</th>
+                        <th>HS</th>
+                        <th>SR</th>
+                        <th>4s/6s</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {orangeCap.map((p, idx) => {
+                        const isLeader = idx === 0;
+                        const isMine = p.teamCode === myTeamCode;
+                        return (
+                          <tr
+                            key={`${p.teamCode}:${p.playerId}`}
+                            className={`${isLeader ? styles.rowOrangeCap : ''} ${isMine ? styles.rowMine : ''}`}
+                          >
+                            <td className="tabular-nums">{idx + 1}</td>
+                            <td>
+                              <div className={styles.tblTeam}>
+                                <TeamCrest teamCode={p.teamCode} size={18} />
+                                <strong>{p.name}</strong>
+                                <span className={styles.capTeamCode}>{p.teamCode}</span>
+                                {isLeader && <span className={styles.capPillOrange}>CAP</span>}
+                              </div>
+                            </td>
+                            <td className="tabular-nums">{p.innings}</td>
+                            <td className={`${styles.numOrange} tabular-nums`}>{p.runs}</td>
+                            <td className="tabular-nums">
+                              {p.highestRuns}
+                              {p.highestNotOut ? '*' : ''}
+                            </td>
+                            <td className="tabular-nums">{p.strikeRate.toFixed(1)}</td>
+                            <td className="tabular-nums">
+                              {p.fours}/{p.sixes}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {(capFilter === 'BOTH' || capFilter === 'PURPLE') && (
+            <section
+              className={`${styles.scrollCardSection} ${styles.purpleCapCard}`}
+              aria-label="Purple Cap leaderboard"
+            >
+              <div className={styles.scrollCardHdr}>
+                <div className={styles.scrollCardTeam}>
+                  <span className={styles.capBadgePurple}>PURPLE CAP</span>
+                  <h3>TOP 10 WICKET TAKERS</h3>
+                </div>
+                <span className="tabular-nums" style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
+                  {purpleCap.length} ranked
+                </span>
+              </div>
+
+              {purpleCap.length === 0 ? (
+                <p className={styles.mutedText} style={{ margin: 0 }}>
+                  Wicket-takers leaderboard populates as wickets fall.
+                </p>
+              ) : (
+                <div className={styles.tableWrap}>
+                  <table className={styles.bcastTable}>
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>PLAYER</th>
+                        <th>INN</th>
+                        <th>O</th>
+                        <th>WKTS</th>
+                        <th>ECON</th>
+                        <th>BEST</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {purpleCap.map((p, idx) => {
+                        const isLeader = idx === 0;
+                        const isMine = p.teamCode === myTeamCode;
+                        return (
+                          <tr
+                            key={`${p.teamCode}:${p.playerId}`}
+                            className={`${isLeader ? styles.rowPurpleCap : ''} ${isMine ? styles.rowMine : ''}`}
+                          >
+                            <td className="tabular-nums">{idx + 1}</td>
+                            <td>
+                              <div className={styles.tblTeam}>
+                                <TeamCrest teamCode={p.teamCode} size={18} />
+                                <strong>{p.name}</strong>
+                                <span className={styles.capTeamCode}>{p.teamCode}</span>
+                                {isLeader && <span className={styles.capPillPurple}>CAP</span>}
+                              </div>
+                            </td>
+                            <td className="tabular-nums">{p.innings}</td>
+                            <td className="tabular-nums">{formatOversText(p.legalBalls)}</td>
+                            <td className={`${styles.numPurple} tabular-nums`}>{p.wickets}</td>
+                            <td className="tabular-nums">
+                              {p.legalBalls > 0 ? p.economy.toFixed(2) : '0.00'}
+                            </td>
+                            <td className="tabular-nums">
+                              {p.bestWickets}/{p.bestRuns}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 };
@@ -287,7 +578,7 @@ export const StandingsScrollView: React.FC<StandingsViewProps> = ({ roomState, m
 interface FixturesViewProps {
   roomState: RoomState;
   myTeamCode: string | null;
-  onOpenMatch: (matchId: string) => void;
+  onOpenMatch: (matchId: string, preferredTab?: 'MATCH' | 'SCORECARD') => void;
 }
 
 export const FixturesScrollView: React.FC<FixturesViewProps> = ({
@@ -378,10 +669,32 @@ export const FixturesScrollView: React.FC<FixturesViewProps> = ({
                     <span className={styles.superOverPill}>SUPER OVER</span>
                   )}
                 </div>
-                {fx.result.playerOfMatchName && (
-                  <div className={styles.fxPotm}>
-                    <IconTrophy size={13} />
-                    <span>Player of the Match: {fx.result.playerOfMatchName}</span>
+                {isDone && fx.result && (
+                  <div className={styles.fxLiveRow}>
+                    <span className={styles.fxPotm}>
+                      <IconTrophy size={13} />
+                      <span>
+                        {fx.result.playerOfMatchName
+                          ? `POTM: ${fx.result.playerOfMatchName}`
+                          : 'Match Complete'}
+                      </span>
+                    </span>
+                    <div className={styles.fxBtnPair}>
+                      <button
+                        type="button"
+                        className={styles.fxSpectateBtn}
+                        onClick={() => onOpenMatch(fx.matchId, 'SCORECARD')}
+                      >
+                        SCORECARD
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.fxSecondaryBtn}
+                        onClick={() => onOpenMatch(fx.matchId, 'MATCH')}
+                      >
+                        RESULT
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -392,17 +705,30 @@ export const FixturesScrollView: React.FC<FixturesViewProps> = ({
                 <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                   {liveMatch.turnState === 'XI_PREP'
                     ? 'Playing XI prep in progress'
+                    : liveMatch.turnState === 'TOSS'
+                    ? `${liveMatch.tossWinnerCode || 'Toss'} deciding Bat/Bowl`
                     : liveInnings
                     ? `${liveInnings.battingTeamCode} ${liveInnings.runs}/${liveInnings.wickets} (${formatOversText(liveInnings.legalBalls)} ov)`
                     : 'Match Live'}
                 </span>
-                <button
-                  type="button"
-                  className={styles.fxSpectateBtn}
-                  onClick={() => onOpenMatch(fx.matchId)}
-                >
-                  {involvesMe ? 'OPEN MATCH' : 'SPECTATE'}
-                </button>
+                <div className={styles.fxBtnPair}>
+                  {liveMatch.innings1 && (
+                    <button
+                      type="button"
+                      className={styles.fxSecondaryBtn}
+                      onClick={() => onOpenMatch(fx.matchId, 'SCORECARD')}
+                    >
+                      SCORECARD
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={styles.fxSpectateBtn}
+                    onClick={() => onOpenMatch(fx.matchId, 'MATCH')}
+                  >
+                    {involvesMe ? 'OPEN MATCH' : 'SPECTATE'}
+                  </button>
+                </div>
               </div>
             )}
           </article>

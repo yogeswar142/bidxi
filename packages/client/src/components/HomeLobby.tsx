@@ -724,7 +724,7 @@ export const HomeLobby: React.FC<HomeLobbyProps> = ({
                 <div className={styles.ruleText}>
                   <h4>4. Unsold Re-entries</h4>
                   <p>
-                    Players unsold in Round 1 enter the accelerated pool for Round 2 with discounted base prices.
+                    Once all sets finish, if any franchise still has room below its max squad size, managers vote whether to re-run unsold players.
                   </p>
                 </div>
               </div>

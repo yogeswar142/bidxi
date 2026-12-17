@@ -27,7 +27,8 @@ export interface TeamXIWarning {
   messages: string[];
 }
 
-export type MatchTurnState = 'XI_PREP' | 'OVER_LOCK' | 'BATTER_LOCK' | 'COMPLETED';
+export type MatchTurnState = 'XI_PREP' | 'TOSS' | 'OVER_LOCK' | 'BATTER_LOCK' | 'COMPLETED';
+export type MatchTossDecision = 'BAT' | 'BOWL';
 
 export interface MatchInningsPublicState {
   inningsNumber: 1 | 2;
@@ -74,10 +75,12 @@ export interface MatchPublicState {
   teamBCode: string;
   turnId: number;
   turnState: MatchTurnState;
-  phase: MatchSimState['phase'] | 'XI_PREP';
+  phase: MatchSimState['phase'] | 'XI_PREP' | 'TOSS';
   isPlayoff: boolean;
   pitch: PitchType | null;
   dewSecondInnings: boolean;
+  tossWinnerCode?: string | null;
+  tossDecision?: MatchTossDecision | null;
   battingFirstCode: string | null;
   bowlingFirstCode: string | null;
   xiPrepEndsAt: number | null;
@@ -202,6 +205,17 @@ export interface SetVotingState {
   status: 'VOTING' | 'RESOLVED';
 }
 
+export interface UnsoldVotingState {
+  timerRemaining: number;
+  votingEndsAt?: number | null;
+  unsoldCount: number;
+  underfilledTeams: Array<{ teamCode: string; count: number; maxSquadSize: number }>;
+  votes: Record<string, 'YES' | 'NO'>;
+  approved: boolean;
+  hasMajority: boolean;
+  status: 'VOTING' | 'RESOLVED';
+}
+
 export interface RoomState {
   roomId: string;
   roomCode: string;
@@ -233,6 +247,7 @@ export interface RoomState {
   pausedRemainingMs?: number | null;
   lastTimerConfigUpdatedAt?: number | null;
   setVotingState?: SetVotingState | null;
+  unsoldVotingState?: UnsoldVotingState | null;
   queuedNextSet?: string | null;
   upcomingSets?: string[];
   upcomingPlayerIds?: string[];
@@ -271,6 +286,7 @@ export type ClientMessage =
   | { type: 'ADVANCE_LOT' }
   | { type: 'RESET_AUCTION' }
   | { type: 'VOTE_NEXT_SET'; setCode: string }
+  | { type: 'VOTE_UNSOLD_REDO'; choice: 'YES' | 'NO' }
   | { type: 'SELECT_NEXT_SET'; setCode: string }
   | { type: 'UPDATE_CONFIG'; config: Partial<AuctionConfig> }
   | { type: 'END_AUCTION' }
@@ -279,6 +295,7 @@ export type ClientMessage =
   | { type: 'HEARTBEAT'; clientSentAt?: number }
   | { type: 'START_TOURNAMENT' }
   | { type: 'SUBMIT_MATCH_XI'; matchId: string; turnId: number; playerIds: string[] }
+  | { type: 'SUBMIT_TOSS_DECISION'; matchId: string; turnId: number; decision: MatchTossDecision }
   | { type: 'SUBMIT_BATTING_TACTIC'; matchId: string; turnId: number; tactic: BattingTactic; nextBatterId?: string }
   | { type: 'SUBMIT_BOWLING_PLAN'; matchId: string; turnId: number; bowlerId: string; placement: BowlingPlacement }
   | { type: 'SUBMIT_NEXT_BATTER'; matchId: string; turnId: number; playerId: string }
@@ -334,6 +351,7 @@ export type ServerMessage =
       serverTime?: number;
     }
   | { type: 'SET_VOTING_STATE'; setVotingState: SetVotingState | null; seq?: number; serverTime?: number }
+  | { type: 'UNSOLD_VOTING_STATE'; unsoldVotingState: UnsoldVotingState | null; seq?: number; serverTime?: number }
   | { type: 'NEXT_SET_QUEUED'; setCode: string; seq?: number; serverTime?: number }
   | { type: 'BID_REJECTED'; reason: string; code?: string; serverTime?: number }
   | ({
@@ -372,6 +390,7 @@ export type ServerMessage =
       serverTime?: number;
     }
   | { type: 'MATCH_XI_LOCKED'; matchId: string; turnId: number; teamCode: string; xiSubmitted: { teamA: boolean; teamB: boolean }; seq?: number; serverTime?: number }
+  | { type: 'MATCH_TOSS_READY'; matchId: string; match: MatchPublicState; seq?: number; serverTime?: number }
   | { type: 'MATCH_STARTED'; matchId: string; match: MatchPublicState; seq?: number; serverTime?: number }
   | {
       type: 'MATCH_TURN_LOCKED';

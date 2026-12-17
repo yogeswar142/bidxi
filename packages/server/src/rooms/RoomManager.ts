@@ -145,6 +145,8 @@ export class MemoryRoom {
   private lotTransitionTimeout: ReturnType<typeof setTimeout> | null = null;
   private setVotingExpiryTimeout: ReturnType<typeof setTimeout> | null = null;
   private setVotingResolveTimeout: ReturnType<typeof setTimeout> | null = null;
+  private unsoldVotingExpiryTimeout: ReturnType<typeof setTimeout> | null = null;
+  private unsoldVotingResolveTimeout: ReturnType<typeof setTimeout> | null = null;
   private lobbyGraceTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private hostMigrationGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private disconnectedAt: Map<string, number> = new Map();
@@ -303,10 +305,17 @@ export class MemoryRoom {
 
       const remainingIds = doc.snapshot.remainingLotIds;
       if (remainingIds && remainingIds.length > 0) {
-        const byId = new Map(baseSeq.map((p) => [p.id, p]));
-        const prefix = baseSeq.slice(0, room.state.currentLotIndex);
-        const tail = remainingIds.map((id) => byId.get(id)).filter((p): p is Player => Boolean(p));
-        room.auctionLots = tail.length > 0 ? [...prefix, ...tail] : baseSeq;
+        const canonicalById = new Map(CANONICAL_PLAYERS.map((p) => [p.id, p]));
+        const rawPrefix = baseSeq.slice(0, room.state.currentLotIndex);
+        const padCount = Math.max(0, room.state.currentLotIndex - rawPrefix.length);
+        const tail = remainingIds
+          .map((id) => canonicalById.get(id))
+          .filter((p): p is Player => Boolean(p));
+        const paddedPrefix =
+          padCount > 0
+            ? [...rawPrefix, ...new Array(padCount).fill(tail[0] || baseSeq[0])]
+            : rawPrefix;
+        room.auctionLots = tail.length > 0 ? [...paddedPrefix, ...tail] : baseSeq;
       } else {
         room.auctionLots = baseSeq;
       }
@@ -550,6 +559,13 @@ export class MemoryRoom {
     }
   }
 
+  private clearUnsoldVotingTimer() {
+    if (this.unsoldVotingExpiryTimeout) {
+      clearTimeout(this.unsoldVotingExpiryTimeout);
+      this.unsoldVotingExpiryTimeout = null;
+    }
+  }
+
   private clearAllTimers() {
     this.clearLotExpiryTimer();
     if (this.lotTransitionTimeout) {
@@ -560,6 +576,11 @@ export class MemoryRoom {
     if (this.setVotingResolveTimeout) {
       clearTimeout(this.setVotingResolveTimeout);
       this.setVotingResolveTimeout = null;
+    }
+    this.clearUnsoldVotingTimer();
+    if (this.unsoldVotingResolveTimeout) {
+      clearTimeout(this.unsoldVotingResolveTimeout);
+      this.unsoldVotingResolveTimeout = null;
     }
     if (this.hostMigrationGraceTimer) {
       clearTimeout(this.hostMigrationGraceTimer);
@@ -943,6 +964,11 @@ export class MemoryRoom {
         break;
       }
 
+      case 'VOTE_UNSOLD_REDO': {
+        this.handleVoteUnsoldRedo(userId, msg.choice);
+        break;
+      }
+
       case 'SELECT_NEXT_SET': {
         if (!this.requireHost(userId, 'queue the next set')) return;
         if (this.state.phase !== 'AUCTION') {
@@ -1048,6 +1074,24 @@ export class MemoryRoom {
           return;
         }
         this.tournamentRunner.handleSubmitMatchXI(userId, msg.matchId, msg.turnId, msg.playerIds);
+        break;
+      }
+
+      case 'SUBMIT_TOSS_DECISION': {
+        const participant = this.state.participants[userId];
+        if (!participant) {
+          this.sendToUser(userId, { type: 'ERROR', code: 'NOT_IN_ROOM', message: 'Join the room first.' });
+          return;
+        }
+        if (participant.role === 'SPECTATOR') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'SPECTATOR_READ_ONLY', message: 'Spectators cannot submit toss decisions.' });
+          return;
+        }
+        if (this.state.phase !== 'TOURNAMENT') {
+          this.sendToUser(userId, { type: 'ERROR', code: 'INVALID_PHASE', message: 'Matches are not active.' });
+          return;
+        }
+        this.tournamentRunner.handleSubmitTossDecision(userId, msg.matchId, msg.turnId, msg.decision);
         break;
       }
 
@@ -1225,6 +1269,7 @@ export class MemoryRoom {
     this.state.currentLotIndex = 0;
     this.state.currentLot = undefined;
     this.state.setVotingState = null;
+    delete this.state.unsoldVotingState;
     this.state.queuedNextSet = null;
     this.state.upcomingSets = undefined;
     this.state.upcomingPlayerIds = undefined;
@@ -1259,6 +1304,12 @@ export class MemoryRoom {
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
     this.pausedRevealRemainingMs = null;
+    if (this.state.setVotingState !== undefined) {
+      this.state.setVotingState = null;
+    }
+    if (this.state.unsoldVotingState !== undefined) {
+      this.state.unsoldVotingState = null;
+    }
     this.state.upcomingPlayerIds = [];
     this.finishedAt = new Date();
     if (this.state.currentLot) {
@@ -1357,6 +1408,9 @@ export class MemoryRoom {
     this.state.upcomingPlayerIds = upcomingPlayerIds;
     this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, index + 1);
     this.state.queuedNextSet = this.state.queuedNextSet ?? null;
+    if (this.state.unsoldVotingState !== undefined) {
+      this.state.unsoldVotingState = null;
+    }
     this.state.isPaused = false;
     this.state.restoredPauseNotice = false;
     this.state.pausedRemainingMs = null;
@@ -1795,10 +1849,33 @@ export class MemoryRoom {
           : (this.state.config.bidTimerSeconds <= 6 ? 2000 : this.options.celebrationDelayMs))
       : 0;
 
-    if (allTeamsFull || this.state.currentLotIndex + 1 >= this.auctionLots.length) {
+    if (allTeamsFull) {
       this.lotTransitionTimeout = setTimeout(() => {
         this.endAuction();
       }, celebrationMs);
+      return;
+    }
+
+    if (this.state.currentLotIndex + 1 >= this.auctionLots.length) {
+      const underfilledTeams = claimedTeams
+        .map((teamCode) => ({
+          teamCode,
+          count: this.state.teamRosters[teamCode]?.players.length ?? 0,
+          maxSquadSize: targetSize,
+        }))
+        .filter((t) => t.count < targetSize);
+      const unsoldPool = this.getEligibleUnsoldPlayers();
+
+      if (underfilledTeams.length > 0 && unsoldPool.length > 0) {
+        const nextIdx = this.state.currentLotIndex + 1;
+        this.lotTransitionTimeout = setTimeout(() => {
+          this.startUnsoldVoting(unsoldPool.length, underfilledTeams, nextIdx);
+        }, celebrationMs);
+      } else {
+        this.lotTransitionTimeout = setTimeout(() => {
+          this.endAuction();
+        }, celebrationMs);
+      }
       return;
     }
 
@@ -1992,6 +2069,163 @@ export class MemoryRoom {
         setVotingState: null,
       });
       this.startLot(nextLotIndex);
+    }, this.options.setVotingResolveDelayMs);
+  }
+
+  private getEligibleUnsoldPlayers(): Player[] {
+    const ownedIds = new Set<string>();
+    for (const roster of Object.values(this.state.teamRosters)) {
+      for (const entry of roster.players) {
+        ownedIds.add(entry.player.id);
+      }
+    }
+    const seenUnsold = new Set<string>();
+    const unsold: Player[] = [];
+    for (const entry of this.state.soldLog) {
+      if (entry.status === 'UNSOLD' && !ownedIds.has(entry.player.id) && !seenUnsold.has(entry.player.id)) {
+        seenUnsold.add(entry.player.id);
+        unsold.push(entry.player);
+      }
+    }
+    return unsold;
+  }
+
+  private startUnsoldVoting(
+    unsoldCount: number,
+    underfilledTeams: Array<{ teamCode: string; count: number; maxSquadSize: number }>,
+    nextLotIndex: number
+  ) {
+    if (this.state.phase !== 'AUCTION') return;
+    this.clearLotExpiryTimer();
+    this.clearUnsoldVotingTimer();
+
+    const votingEndsAt = Date.now() + this.options.setVotingDurationSec * 1000;
+    this.state.unsoldVotingState = {
+      timerRemaining: this.options.setVotingDurationSec,
+      votingEndsAt,
+      unsoldCount,
+      underfilledTeams,
+      votes: {},
+      approved: false,
+      hasMajority: false,
+      status: 'VOTING',
+    };
+
+    this.broadcast({
+      type: 'UNSOLD_VOTING_STATE',
+      unsoldVotingState: this.state.unsoldVotingState,
+    });
+
+    const delayMs = Math.max(0, votingEndsAt - Date.now());
+    this.unsoldVotingExpiryTimeout = setTimeout(() => {
+      this.unsoldVotingExpiryTimeout = null;
+      if (
+        this.isDisposed ||
+        this.state.phase !== 'AUCTION' ||
+        !this.state.unsoldVotingState ||
+        this.state.unsoldVotingState.status !== 'VOTING'
+      ) {
+        return;
+      }
+      this.state.unsoldVotingState.timerRemaining = 0;
+      this.resolveUnsoldVoting(nextLotIndex);
+    }, delayMs);
+  }
+
+  private handleVoteUnsoldRedo(userId: string, choice: 'YES' | 'NO') {
+    const participant = this.state.participants[userId];
+    if (!participant || participant.role === 'SPECTATOR') {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'SPECTATOR_READ_ONLY',
+        message: 'Spectators cannot vote on unsold player re-entry.',
+      });
+      return;
+    }
+    if (!participant.teamCode) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NO_TEAM_CLAIMED',
+        message: 'Only active team owners can vote on unsold player re-entry.',
+      });
+      return;
+    }
+    if (
+      this.state.phase !== 'AUCTION' ||
+      !this.state.unsoldVotingState ||
+      this.state.unsoldVotingState.status !== 'VOTING'
+    ) {
+      return;
+    }
+
+    this.state.unsoldVotingState.votes[userId] = choice;
+    this.scheduleActivityPersist('vote_unsold_redo');
+
+    this.broadcast({
+      type: 'UNSOLD_VOTING_STATE',
+      unsoldVotingState: this.state.unsoldVotingState,
+    });
+
+    const pool = this.getActiveSkipVoterPool();
+    if (pool.length > 0 && pool.every((p) => this.state.unsoldVotingState!.votes[p.userId])) {
+      this.clearUnsoldVotingTimer();
+      this.resolveUnsoldVoting(this.state.currentLotIndex + 1);
+    }
+  }
+
+  private resolveUnsoldVoting(nextLotIndex: number) {
+    if (!this.state.unsoldVotingState || this.state.phase !== 'AUCTION') return;
+
+    const { votes } = this.state.unsoldVotingState;
+    const pool = this.getActiveSkipVoterPool();
+    const totalVoters = Math.max(1, pool.length);
+    const requiredMajority = Math.floor(totalVoters / 2) + 1;
+
+    let yesVotes = 0;
+    for (const v of Object.values(votes)) {
+      if (v === 'YES') yesVotes += 1;
+    }
+
+    const unsoldPlayers = this.getEligibleUnsoldPlayers();
+    const hasMajority = yesVotes >= requiredMajority && unsoldPlayers.length > 0;
+    const approved = hasMajority;
+
+    this.state.unsoldVotingState.status = 'RESOLVED';
+    this.state.unsoldVotingState.votingEndsAt = null;
+    this.state.unsoldVotingState.approved = approved;
+    this.state.unsoldVotingState.hasMajority = hasMajority;
+
+    if (approved) {
+      const reenteringIds = new Set(unsoldPlayers.map((p) => p.id));
+      this.state.soldLog = this.state.soldLog.filter(
+        (entry) => entry.status === 'SOLD' || !reenteringIds.has(entry.player.id)
+      );
+      this.auctionLots = [...this.auctionLots, ...unsoldPlayers];
+      this.state.upcomingPlayerIds = this.auctionLots.slice(nextLotIndex).map((p) => p.id);
+      this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, nextLotIndex);
+    }
+
+    this.broadcast({
+      type: 'UNSOLD_VOTING_STATE',
+      unsoldVotingState: this.state.unsoldVotingState,
+    });
+
+    if (this.unsoldVotingResolveTimeout) {
+      clearTimeout(this.unsoldVotingResolveTimeout);
+    }
+    this.unsoldVotingResolveTimeout = setTimeout(() => {
+      this.unsoldVotingResolveTimeout = null;
+      if (this.isDisposed || this.state.phase !== 'AUCTION') return;
+      this.state.unsoldVotingState = null;
+      this.broadcast({
+        type: 'UNSOLD_VOTING_STATE',
+        unsoldVotingState: null,
+      });
+      if (approved) {
+        this.startLot(nextLotIndex);
+      } else {
+        this.endAuction();
+      }
     }, this.options.setVotingResolveDelayMs);
   }
 

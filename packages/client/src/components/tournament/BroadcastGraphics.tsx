@@ -2,6 +2,7 @@ import React from 'react';
 import {
   MatchInningsPublicState,
   MatchPublicState,
+  MatchTossDecision,
   Player,
   TournamentFixtureResult,
   toSimPlayer,
@@ -13,28 +14,40 @@ import { formatOversText, formatPitchLabel, formatTeamScoreSummary } from './tou
 interface TossCardProps {
   match: MatchPublicState;
   resolvePlayer: (id: string | null | undefined) => Player | null;
-  onContinue: () => void;
+  isTossWinnerCaptain: boolean;
+  selectedDecision: MatchTossDecision;
+  onSelectDecision: (decision: MatchTossDecision) => void;
+  onLockDecision: () => void;
+  disabled?: boolean;
+  disabledReason?: string | null;
 }
 
 export const TossBroadcastCard: React.FC<TossCardProps> = ({
   match,
   resolvePlayer,
-  onContinue,
+  isTossWinnerCaptain,
+  selectedDecision,
+  onSelectDecision,
+  onLockDecision,
+  disabled = false,
+  disabledReason,
 }) => {
-  const batFirst = match.battingFirstCode || match.teamACode;
-  const bowlFirst = match.bowlingFirstCode || match.teamBCode;
-  const inn1 = match.innings1;
-  const opener1 = resolvePlayer(inn1?.strikerId);
-  const opener2 = resolvePlayer(inn1?.nonStrikerId);
-  const bowlXiIds = match.submittedXIs?.[bowlFirst] || [];
-  const bowlOptions = bowlXiIds
+  const tossWinner = match.tossWinnerCode || match.teamACode;
+  const opponentCode = tossWinner === match.teamACode ? match.teamBCode : match.teamACode;
+  const winnerXi = match.submittedXIs?.[tossWinner] || [];
+  const oppXi = match.submittedXIs?.[opponentCode] || [];
+  const winnerPreview = winnerXi
+    .slice(0, 2)
+    .map((id) => resolvePlayer(id))
+    .filter((p): p is Player => Boolean(p));
+  const oppBowlOptions = oppXi
     .map((id) => resolvePlayer(id))
     .filter((p): p is Player => Boolean(p && toSimPlayer(p).attrs.canBowl))
     .slice(0, 3);
 
   return (
     <div className={styles.stageOneView}>
-      <article className={styles.bcastHeroCard} aria-label="Toss and match intro">
+      <article className={styles.bcastHeroCard} aria-label="Match toss">
         <div className={styles.bcastBadgeRow}>
           <span className={styles.bcastPill}>
             ROUND {match.roundNumber} · {match.label.toUpperCase()}
@@ -46,46 +59,89 @@ export const TossBroadcastCard: React.FC<TossCardProps> = ({
 
         <div className={styles.tossMatchup}>
           <div className={styles.tossTeamBlock}>
-            <TeamCrest teamCode={batFirst} size={52} />
-            <span className={styles.tossTeamCode}>{batFirst}</span>
-            <span className={`${styles.tossRolePill} ${styles.tossRoleBat}`}>BATS FIRST</span>
+            <TeamCrest teamCode={tossWinner} size={52} />
+            <span className={styles.tossTeamCode}>{tossWinner}</span>
+            <span className={`${styles.tossRolePill} ${styles.tossRoleBat}`}>TOSS WINNER</span>
           </div>
           <div className={styles.tossVsCenter}>
-            <div className={styles.coinEmblem}>TOSS</div>
+            <div className={styles.coinEmblem}>COIN</div>
             <span className={styles.tossVsLabel}>VS</span>
           </div>
           <div className={styles.tossTeamBlock}>
-            <TeamCrest teamCode={bowlFirst} size={52} />
-            <span className={styles.tossTeamCode}>{bowlFirst}</span>
-            <span className={`${styles.tossRolePill} ${styles.tossRoleBowl}`}>BOWLS FIRST</span>
+            <TeamCrest teamCode={opponentCode} size={52} />
+            <span className={styles.tossTeamCode}>{opponentCode}</span>
+            <span className={`${styles.tossRolePill} ${styles.tossRoleBowl}`}>AWAITING CALL</span>
           </div>
         </div>
 
         <div className={styles.tossOpenersBox}>
-          <div className={styles.tossOpenersHdr}>CONFIRMED OPENERS &amp; ATTACK</div>
+          <div className={styles.tossOpenersHdr}>CONDITIONS &amp; LINEUP PREVIEW</div>
           <div className={styles.tossOpenersGrid}>
             <div className={styles.tossMiniItem}>
-              <span className={styles.tossMiniLbl}>{batFirst} OPENERS</span>
+              <span className={styles.tossMiniLbl}>{tossWinner} TOP ORDER</span>
               <span className={styles.tossMiniVal}>
-                {opener1 && opener2
-                  ? `${opener1.name} & ${opener2.name}`
-                  : 'Top 2 in Batting Order'}
+                {winnerPreview.length >= 2
+                  ? `${winnerPreview[0].name} & ${winnerPreview[1].name}`
+                  : 'Submitted XI Ready'}
               </span>
             </div>
             <div className={styles.tossMiniItem}>
-              <span className={styles.tossMiniLbl}>{bowlFirst} BOWLING OPTIONS</span>
+              <span className={styles.tossMiniLbl}>{opponentCode} BOWLING THREAT</span>
               <span className={styles.tossMiniVal}>
-                {bowlOptions.length > 0
-                  ? bowlOptions.map((p) => toSimPlayer(p).shortName).join(', ')
+                {oppBowlOptions.length > 0
+                  ? oppBowlOptions.map((p) => toSimPlayer(p).shortName).join(', ')
                   : 'Full XI attack ready'}
               </span>
             </div>
           </div>
         </div>
 
-        <button type="button" className={styles.lockCtaBtn} onClick={onContinue}>
-          ENTER OVER 1 ({batFirst} BATTING)
-        </button>
+        {isTossWinnerCaptain ? (
+          <>
+            <div className={styles.tossChoiceGrid} role="radiogroup" aria-label="Toss decision">
+              {(['BAT', 'BOWL'] as const).map((choice) => {
+                const active = selectedDecision === choice;
+                return (
+                  <button
+                    key={choice}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={disabled}
+                    className={`${styles.tossChoiceBtn} ${active ? styles.tossChoiceBtnActive : ''}`}
+                    onClick={() => onSelectDecision(choice)}
+                  >
+                    <strong>{choice === 'BAT' ? 'BAT FIRST' : 'BOWL FIRST'}</strong>
+                    <span>
+                      {choice === 'BAT'
+                        ? `Set a 20-over target (${tossWinner} opens batting)`
+                        : match.dewSecondInnings
+                        ? `Chase under 2nd-innings dew (${opponentCode} bats first)`
+                        : `Bowl first & chase (${opponentCode} bats first)`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {disabledReason && (
+              <div className={styles.disabledInlineBanner} role="status">
+                {disabledReason}
+              </div>
+            )}
+            <button
+              type="button"
+              className={styles.lockCtaBtn}
+              disabled={disabled}
+              onClick={onLockDecision}
+            >
+              {`LOCK TOSS: ${tossWinner} WILL ${selectedDecision === 'BAT' ? 'BAT FIRST' : 'BOWL FIRST'}`}
+            </button>
+          </>
+        ) : (
+          <div className={styles.tossWaitingBox} role="status">
+            <strong>{tossWinner} won the toss</strong> — waiting for their captain to choose BAT or BOWL first…
+          </div>
+        )}
       </article>
     </div>
   );
@@ -189,6 +245,8 @@ interface MatchResultCardProps {
   innings2?: MatchInningsPublicState | null;
   onOpenScorecard: () => void;
   onOpenFixtures: () => void;
+  otherActionLabel?: string | null;
+  onOtherAction?: (() => void) | null;
 }
 
 export const MatchResultBroadcastCard: React.FC<MatchResultCardProps> = ({
@@ -200,6 +258,8 @@ export const MatchResultBroadcastCard: React.FC<MatchResultCardProps> = ({
   innings2,
   onOpenScorecard,
   onOpenFixtures,
+  otherActionLabel,
+  onOtherAction,
 }) => {
   const potmId = result.playerOfMatchId;
   const potmBat =
@@ -266,13 +326,19 @@ export const MatchResultBroadcastCard: React.FC<MatchResultCardProps> = ({
         )}
 
         <div className={styles.resultActionPair}>
-          <button type="button" className={styles.secCtaBtn} onClick={onOpenScorecard}>
+          <button type="button" className={styles.lockCtaBtn} onClick={onOpenScorecard}>
             FULL SCORECARD
           </button>
-          <button type="button" className={styles.lockCtaBtn} onClick={onOpenFixtures}>
+          <button type="button" className={styles.secCtaBtn} onClick={onOpenFixtures}>
             FIXTURES &amp; TABLE
           </button>
         </div>
+
+        {otherActionLabel && onOtherAction && (
+          <button type="button" className={styles.secCtaBtn} onClick={onOtherAction}>
+            {otherActionLabel}
+          </button>
+        )}
       </article>
     </div>
   );

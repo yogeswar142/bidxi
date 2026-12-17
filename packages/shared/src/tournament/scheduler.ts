@@ -1,5 +1,6 @@
 import { computeTournamentStandings } from './standings';
 import {
+  MatchScorecardSnapshot,
   TournamentFixture,
   TournamentFixtureResult,
   TournamentFormat,
@@ -216,7 +217,8 @@ export function getRoundPlayableFixtures(state: TournamentState): TournamentFixt
 export function recordTournamentMatchResult(
   state: TournamentState,
   matchId: string,
-  result: TournamentFixtureResult
+  result: TournamentFixtureResult,
+  scorecard?: MatchScorecardSnapshot | null
 ): TournamentState {
   const target = state.fixtures.find((f) => f.matchId === matchId);
   if (!target) {
@@ -227,7 +229,9 @@ export function recordTournamentMatchResult(
   }
 
   let fixtures: TournamentFixture[] = state.fixtures.map((f) =>
-    f.matchId === matchId ? { ...f, status: 'COMPLETED', result } : { ...f }
+    f.matchId === matchId
+      ? { ...f, status: 'COMPLETED', result, ...(scorecard ? { scorecard } : {}) }
+      : { ...f }
   );
 
   const standings = computeTournamentStandings(

@@ -799,14 +799,19 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
           rRestored.handleMessage(sendHost, { type: 'SUBMIT_MATCH_XI', matchId, turnId: 0, playerIds: xiCsk });
           rRestored.handleMessage(sendP2, { type: 'SUBMIT_MATCH_XI', matchId, turnId: 0, playerIds: xiMi });
 
-          // Lock batting tactic for turnId 1 BEFORE simulated Render crash, without bowling lock yet
+          const tossMatch = rRestored.state.activeMatches![matchId];
+          assert.equal(tossMatch.turnState, 'TOSS');
+          const tossSender = tossMatch.tossWinnerCode === 'CSK' ? sendHost : sendP2;
+          rRestored.handleMessage(tossSender, { type: 'SUBMIT_TOSS_DECISION', matchId, turnId: 1, decision: 'BAT' });
+
+          // Lock batting tactic for turnId 2 BEFORE simulated Render crash, without bowling lock yet
           const pubMatch = rRestored.state.activeMatches![matchId];
           const batFirst = pubMatch.battingFirstCode!;
           const batSender = batFirst === 'CSK' ? sendHost : sendP2;
           const bowlSender = batFirst === 'CSK' ? sendP2 : sendHost;
           const bowlRoster = (batFirst === 'CSK' ? xiMi : xiCsk);
 
-          rRestored.handleMessage(batSender, { type: 'SUBMIT_BATTING_TACTIC', matchId, turnId: 1, tactic: 'Loft' });
+          rRestored.handleMessage(batSender, { type: 'SUBMIT_BATTING_TACTIC', matchId, turnId: 2, tactic: 'Loft' });
           await mgr.flushPersistence(5000);
 
           // 2. Wipe server memory mid-match -> restore paused -> verify pending tactic does not leak -> resume & resolve turn 1!
@@ -836,17 +841,17 @@ describe('Phase 4: MongoDB Rooms Persistence, Crash Recovery, Coalescing Queue &
           rMid.handleMessage(sendHost, { type: 'RESUME_TOURNAMENT' });
           assert.equal(rMid.state.isPaused, false);
 
-          // Bowling captain submits for turnId 1 -> immediately resolves Over 1 using persisted battingLock!
+          // Bowling captain submits for turnId 2 -> immediately resolves Over 1 using persisted battingLock!
           rMid.handleMessage(bowlSender, {
             type: 'SUBMIT_BOWLING_PLAN',
             matchId,
-            turnId: 1,
+            turnId: 2,
             bowlerId: bowlRoster[6],
             placement: 'Balanced',
           });
-          const overMsg = snapMsgs.find((m) => m.type === 'MATCH_OVER_RESULT' && m.resolvedTurnId === 1) as any;
-          assert.ok(overMsg, 'Restored match should resolve turnId 1 cleanly using persisted battingLock');
-          assert.equal(overMsg.nextTurnId, 2);
+          const overMsg = snapMsgs.find((m) => m.type === 'MATCH_OVER_RESULT' && m.resolvedTurnId === 2) as any;
+          assert.ok(overMsg, 'Restored match should resolve turnId 2 cleanly using persisted battingLock');
+          assert.equal(overMsg.nextTurnId, 3);
 
           await mgr.flushPersistence(5000);
           mgr.clearAllForTest();

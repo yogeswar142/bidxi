@@ -1,3 +1,5 @@
+import type { InningsState, OverSummary, PitchType } from '../simulation/types';
+
 export const TOURNAMENT_MIN_SQUAD_SIZE = 11;
 export const TOURNAMENT_XI_SIZE = 11;
 export const TOURNAMENT_MAX_OVERSEAS_XI = 4;
@@ -39,6 +41,21 @@ export interface TournamentFixtureResult {
   teamBScore: InningsScoreSummary;
 }
 
+export interface MatchScorecardSnapshot {
+  pitch: PitchType | null;
+  dewSecondInnings: boolean;
+  tossWinnerCode: string | null;
+  tossDecision: 'BAT' | 'BOWL' | null;
+  battingFirstCode: string;
+  bowlingFirstCode: string;
+  innings1: InningsState;
+  innings2: InningsState;
+  superOverCount: number;
+  superOver1: InningsState | null;
+  superOver2: InningsState | null;
+  overSummaries: OverSummary[];
+}
+
 export interface TournamentFixture {
   matchId: string;
   matchNumber: number;
@@ -49,6 +66,7 @@ export interface TournamentFixture {
   teamBCode: string | null;
   status: TournamentFixtureStatus;
   result: TournamentFixtureResult | null;
+  scorecard?: MatchScorecardSnapshot | null;
 }
 
 export interface TournamentStanding {

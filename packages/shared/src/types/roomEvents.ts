@@ -126,6 +126,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
         remainingSetCounts: msg.remainingSetCounts,
         queuedNextSet: msg.queuedNextSet,
         ...(prev.setVotingState !== undefined ? { setVotingState: null } : {}),
+        ...(prev.unsoldVotingState !== undefined ? { unsoldVotingState: null } : {}),
         isPaused: msg.isPaused,
         restoredPauseNotice: msg.restoredPauseNotice,
         pausedRemainingMs: msg.pausedRemainingMs,
@@ -271,6 +272,14 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
       };
     }
 
+    case 'UNSOLD_VOTING_STATE': {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        unsoldVotingState: msg.unsoldVotingState,
+      };
+    }
+
     case 'NEXT_SET_QUEUED': {
       if (!prev) return prev;
       return {
@@ -297,6 +306,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
               },
             }
           : {}),
+        ...(prev.unsoldVotingState !== undefined ? { unsoldVotingState: null } : {}),
         ...(summary?.teamRatings ? { teamRatings: summary.teamRatings } : {}),
         ...(summary?.tournamentEligibility !== undefined
           ? { tournamentEligibility: summary.tournamentEligibility }
@@ -361,6 +371,7 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
       };
     }
 
+    case 'MATCH_TOSS_READY':
     case 'MATCH_STARTED': {
       if (!prev) return prev;
       return {

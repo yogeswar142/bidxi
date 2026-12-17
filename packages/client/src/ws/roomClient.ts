@@ -5,6 +5,7 @@ import {
   AuctionConfig,
   BattingTactic,
   BowlingPlacement,
+  MatchTossDecision,
   ClockSyncTracker,
   RoomSequenceTracker,
   applyRoomServerEvent,
@@ -231,6 +232,10 @@ export class RoomClient {
     this.send({ type: 'VOTE_NEXT_SET', setCode });
   }
 
+  public voteUnsoldRedo(choice: 'YES' | 'NO') {
+    this.send({ type: 'VOTE_UNSOLD_REDO', choice });
+  }
+
   public selectNextSet(setCode: string) {
     this.send({ type: 'SELECT_NEXT_SET', setCode });
   }
@@ -245,6 +250,10 @@ export class RoomClient {
 
   public submitMatchXI(matchId: string, turnId: number, playerIds: string[]) {
     this.send({ type: 'SUBMIT_MATCH_XI', matchId, turnId, playerIds });
+  }
+
+  public submitTossDecision(matchId: string, turnId: number, decision: MatchTossDecision) {
+    this.send({ type: 'SUBMIT_TOSS_DECISION', matchId, turnId, decision });
   }
 
   public submitBattingTactic(matchId: string, turnId: number, tactic: BattingTactic, nextBatterId?: string) {

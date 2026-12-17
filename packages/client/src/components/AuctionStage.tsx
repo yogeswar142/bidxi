@@ -173,6 +173,13 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
         : roomState.setVotingState.timerRemaining
       : 0;
 
+  const unsoldVotingSecondsRemaining =
+    isMultiplayer && roomState?.unsoldVotingState
+      ? roomState.unsoldVotingState.votingEndsAt
+        ? Math.max(0, Math.ceil((roomState.unsoldVotingState.votingEndsAt - estimatedServerNow) / 1000))
+        : roomState.unsoldVotingState.timerRemaining
+      : 0;
+
   const lotStatus = isMultiplayer && displayLot
     ? displayLot.status
     : soloStatus;
@@ -182,6 +189,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     : soloIndex + 1;
 
   const isSetVotingActive = Boolean(isMultiplayer && roomState?.setVotingState?.status === 'VOTING');
+  const isUnsoldVotingActive = Boolean(isMultiplayer && roomState?.unsoldVotingState?.status === 'VOTING');
 
   useEffect(() => {
     if (!isPreReveal || !currentLot?.revealAt) return;
@@ -194,14 +202,26 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
 
   useEffect(() => {
     const shouldTickLot = Boolean(isMultiplayer && !roomState?.isPaused && currentLot?.status === 'BIDDING' && currentLot?.lotEndsAt);
-    const shouldTickVote = Boolean(isSetVotingActive && roomState?.setVotingState?.votingEndsAt);
+    const shouldTickVote = Boolean(
+      (isSetVotingActive && roomState?.setVotingState?.votingEndsAt) ||
+      (isUnsoldVotingActive && roomState?.unsoldVotingState?.votingEndsAt)
+    );
     if (!shouldTickLot && !shouldTickVote) {
       return;
     }
     setNowMs(Date.now());
     const tick = setInterval(() => setNowMs(Date.now()), 250);
     return () => clearInterval(tick);
-  }, [isMultiplayer, roomState?.isPaused, currentLot?.status, currentLot?.lotEndsAt, isSetVotingActive, roomState?.setVotingState?.votingEndsAt]);
+  }, [
+    isMultiplayer,
+    roomState?.isPaused,
+    currentLot?.status,
+    currentLot?.lotEndsAt,
+    isSetVotingActive,
+    roomState?.setVotingState?.votingEndsAt,
+    isUnsoldVotingActive,
+    roomState?.unsoldVotingState?.votingEndsAt,
+  ]);
 
   useEffect(() => {
     if (!isMultiplayer || !currentPlayer || isPreReveal) return;
@@ -2200,6 +2220,97 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                       </div>
                       <div className={styles.setOptionDesc}>
                         {setDef?.description || 'IPL Auction Set'}
+                      </div>
+                      {isMyVote && (
+                        <div className={styles.setOptionMyVoteTag}>
+                          <IconCheck size={12} />
+                          <span>YOUR VOTE</span>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Unsold Re-Entry Democratic Voting Modal */}
+      {roomState?.unsoldVotingState && (
+        <div className={styles.setVotingBackdrop}>
+          <div className={styles.setVotingModalCard} role="dialog" aria-modal="true" aria-label="Unsold players re-entry vote">
+            <div className={styles.setVotingHeader}>
+              <div className={styles.setVotingBadge}>
+                <IconVote size={13} />
+                <span>
+                  UNSOLD RE-ENTRY VOTE ·{' '}
+                  {roomState.unsoldVotingState.status === 'VOTING'
+                    ? `${unsoldVotingSecondsRemaining}s REMAINING`
+                    : 'RESOLVED'}
+                </span>
+              </div>
+              <h2 className={styles.setVotingTitle}>ALL AUCTION SETS COMPLETE</h2>
+              <p className={styles.setVotingSubtitle}>
+                {roomState.unsoldVotingState.unsoldCount} unsold player(s) available while squads still have space (
+                {roomState.unsoldVotingState.underfilledTeams
+                  .map((t) => `${t.teamCode} ${t.count}/${t.maxSquadSize}`)
+                  .join(', ')}
+                ). Majority (&gt;50%) YES re-runs all unsold lots.
+              </p>
+            </div>
+
+            {roomState.unsoldVotingState.status === 'RESOLVED' ? (
+              <div
+                className={`${styles.setVotingResolvedBox} ${
+                  roomState.unsoldVotingState.approved ? styles.resolvedMajority : styles.resolvedDefault
+                }`}
+              >
+                <div className={styles.resolvedIcon}>
+                  {roomState.unsoldVotingState.approved ? <IconTrophy size={28} /> : <IconBalance size={28} />}
+                </div>
+                <div className={styles.resolvedHeading}>
+                  {roomState.unsoldVotingState.approved
+                    ? 'UNSOLD RE-AUCTION APPROVED!'
+                    : 'NO MAJORITY — ENDING AUCTION'}
+                </div>
+                <div className={styles.resolvedSub}>
+                  {roomState.unsoldVotingState.approved
+                    ? `Bringing back ${roomState.unsoldVotingState.unsoldCount} unsold player(s) for another bidding pass.`
+                    : 'Proceeding directly to final franchise ratings & results.'}
+                </div>
+              </div>
+            ) : (
+              <div className={styles.setVotingGrid}>
+                {(['YES', 'NO'] as const).map((choice) => {
+                  const voteCount = Object.values(roomState.unsoldVotingState!.votes).filter((c) => c === choice).length;
+                  const isMyVote = Boolean(user?.id && roomState.unsoldVotingState!.votes[user.id] === choice);
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      className={`${styles.setOptionCard} ${isMyVote ? styles.setOptionActive : ''}`}
+                      onClick={() => roomClient?.voteUnsoldRedo(choice)}
+                      disabled={isSpectator || !myTeamCode}
+                    >
+                      <div className={styles.setOptionTop}>
+                        <span className={styles.setOptionCode}>
+                          {choice === 'YES' ? 'REDO UNSOLD' : 'END AUCTION'}
+                        </span>
+                        <span className={`${styles.setOptionVotes} ${voteCount > 0 ? styles.hasVotes : ''} tabular-nums`}>
+                          <IconVote size={12} />
+                          <span>{voteCount}</span>
+                        </span>
+                      </div>
+                      <div className={styles.setOptionName}>
+                        {choice === 'YES'
+                          ? `Re-run ${roomState.unsoldVotingState!.unsoldCount} Unsold Lots`
+                          : 'Close & Finish Auction'}
+                      </div>
+                      <div className={styles.setOptionDesc}>
+                        {choice === 'YES'
+                          ? 'Give underfilled teams another shot at unsold players.'
+                          : 'Lock all squads immediately and finalize rankings.'}
                       </div>
                       {isMyVote && (
                         <div className={styles.setOptionMyVoteTag}>

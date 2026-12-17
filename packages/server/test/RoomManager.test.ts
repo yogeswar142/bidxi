@@ -1262,13 +1262,40 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       turnId: 0,
       playerIds: xiB,
     });
+    const tossReadyMsg = spectatorConn.messages.find((m) => m.type === 'MATCH_TOSS_READY' && m.matchId === m1Id) as any;
+    assert.ok(tossReadyMsg, 'Both XIs should broadcast MATCH_TOSS_READY');
+    assert.equal(tossReadyMsg.match.turnId, 1);
+    assert.equal(tossReadyMsg.match.turnState, 'TOSS');
+    const tossWinner = tossReadyMsg.match.tossWinnerCode as string;
+    const tossLoser = tossWinner === teamA ? teamB : teamA;
+    const tossWinnerUid = `u${IPL_TEAM_CODES.indexOf(tossWinner as any)}`;
+    const tossLoserUid = `u${IPL_TEAM_CODES.indexOf(tossLoser as any)}`;
+
+    // Non-winner cannot submit toss decision
+    defaultRoom.handleMessage(makeSender(tossLoserUid), {
+      type: 'SUBMIT_TOSS_DECISION',
+      matchId: m1Id,
+      turnId: 1,
+      decision: 'BAT',
+    });
+    assert.equal((lastError(conns[tossLoser]) as any)?.code, 'NOT_TOSS_WINNER');
+
+    // Toss winner chooses BOWL -> starts Match 1 Over 1 at turnId 2
+    defaultRoom.handleMessage(makeSender(tossWinnerUid), {
+      type: 'SUBMIT_TOSS_DECISION',
+      matchId: m1Id,
+      turnId: 1,
+      decision: 'BOWL',
+    });
     const matchStartedMsg = spectatorConn.messages.find((m) => m.type === 'MATCH_STARTED' && m.matchId === m1Id) as any;
     assert.ok(matchStartedMsg);
-    assert.equal(matchStartedMsg.match.turnId, 1);
+    assert.equal(matchStartedMsg.match.turnId, 2);
     assert.equal(matchStartedMsg.match.turnState, 'OVER_LOCK');
+    assert.equal(matchStartedMsg.match.battingFirstCode, tossLoser);
+    assert.equal(matchStartedMsg.match.bowlingFirstCode, tossWinner);
     assert.ok(matchStartedMsg.match.turnEndsAt - overStartBefore >= 13_500, 'Over lock should default to ~15s');
 
-    // Submit batting tactic for turnId 1 -> spectator must NOT see chosen tactic string!
+    // Submit batting tactic for turnId 2 -> spectator must NOT see chosen tactic string!
     const batCode = matchStartedMsg.match.battingFirstCode;
     const bowlCode = matchStartedMsg.match.bowlingFirstCode;
     const batUid = `u${IPL_TEAM_CODES.indexOf(batCode)}`;
@@ -1277,21 +1304,21 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     defaultRoom.handleMessage(makeSender(batUid), {
       type: 'SUBMIT_BATTING_TACTIC',
       matchId: m1Id,
-      turnId: 1,
+      turnId: 2,
       tactic: 'Slog',
     });
     // Duplicate submit ignored
     defaultRoom.handleMessage(makeSender(batUid), {
       type: 'SUBMIT_BATTING_TACTIC',
       matchId: m1Id,
-      turnId: 1,
+      turnId: 2,
       tactic: 'Defend',
     });
     assert.equal(spectatorConn.messages.filter((m) => m.type === 'MATCH_TURN_LOCKED').length, 1);
     const lockMsgStr = JSON.stringify(spectatorConn.messages[spectatorConn.messages.length - 1]);
     assert.equal(lockMsgStr.includes('Slog'), false, 'Pending tactic must not leak in broadcast');
 
-    // Bowling submit with wrong turnId (0) ignored -> valid submit turnId 1 resolves Over 1 early via slim MATCH_OVER_RESULT
+    // Bowling submit with wrong turnId (0) ignored -> valid submit turnId 2 resolves Over 1 early via slim MATCH_OVER_RESULT
     const bowlXi = defaultRoom.state.teamRosters[bowlCode].players.map((p) => p.player);
     defaultRoom.handleMessage(makeSender(bowlUid), {
       type: 'SUBMIT_BOWLING_PLAN',
@@ -1305,14 +1332,14 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     defaultRoom.handleMessage(makeSender(bowlUid), {
       type: 'SUBMIT_BOWLING_PLAN',
       matchId: m1Id,
-      turnId: 1,
+      turnId: 2,
       bowlerId: bowlXi[6].id,
       placement: 'Attacking',
     });
 
     const overResMsg = spectatorConn.messages.find((m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === m1Id) as any;
     assert.ok(overResMsg, 'Both locks should immediately emit slim MATCH_OVER_RESULT');
-    assert.equal(overResMsg.resolvedTurnId, 1);
+    assert.equal(overResMsg.resolvedTurnId, 2);
     assert.equal((overResMsg as any).match, undefined, 'MATCH_OVER_RESULT must send deltas, not full MatchPublicState');
     assert.equal(typeof overResMsg.inningsDelta.runs, 'number');
 
@@ -1345,12 +1372,25 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     // Measure exact serialized wire sizes across 10 teams / 5 parallel matches (play 2 more overs on Match 1 alternating eligible bowlers)
     const activeM1 = defaultRoom.state.activeMatches![m1Id];
     const usedLast = activeM1.innings1?.lastOverBowlerId;
-    const altBowlers = bowlXi.filter((p) => p.id !== usedLast);
+    const altBowlers = bowlXi
+      .slice()
+      .reverse()
+      .filter((p) => p.role === 'BOWLER' || p.role === 'ALL_ROUNDER');
     for (let o = 0; o < 2; o++) {
-      const curMatch = defaultRoom.state.activeMatches![m1Id];
+      let curMatch = defaultRoom.state.activeMatches![m1Id];
+      while (curMatch.turnState === 'BATTER_LOCK' && curMatch.innings1 && curMatch.innings1.unusedBatterIds.length > 0) {
+        defaultRoom.handleMessage(makeSender(batUid), {
+          type: 'SUBMIT_NEXT_BATTER',
+          matchId: m1Id,
+          turnId: curMatch.turnId,
+          playerId: curMatch.innings1.unusedBatterIds[0],
+        });
+        curMatch = defaultRoom.state.activeMatches![m1Id];
+      }
+      if (curMatch.turnState !== 'OVER_LOCK') break;
       const curTurn = curMatch.turnId;
       const pickedBowler =
-        altBowlers.find((p) => p.id !== curMatch.innings1?.lastOverBowlerId)?.id ?? bowlXi[7].id;
+        altBowlers.find((p) => p.id !== (curMatch.innings1?.lastOverBowlerId ?? usedLast))?.id ?? bowlXi[7].id;
       defaultRoom.handleMessage(makeSender(batUid), {
         type: 'SUBMIT_BATTING_TACTIC',
         matchId: m1Id,
@@ -1397,6 +1437,35 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     );
     assert.ok(overDeltaBytes < fullMatchNowBytes, `Expected delta (${overDeltaBytes}B) < full match (${fullMatchNowBytes}B)`);
     assert.ok(overDeltaBytes * 3 < snapshotOnJoinBytes, 'Over delta must stay far smaller than 10-team resync snapshot');
+
+    // Mid-match Auto Match Request continues remaining state from current over/balls rather than restarting from 0
+    const midInn1 = fullM1State.innings1!;
+    const midRuns = midInn1.runs;
+    const midLegalBalls = midInn1.legalBalls;
+    const midWickets = midInn1.wickets;
+    const midBowlerTotals = Object.fromEntries(
+      Object.entries(midInn1.bowlers)
+        .filter(([, b]) => b.legalBalls > 0)
+        .map(([id, b]) => [id, { legalBalls: b.legalBalls, runsConceded: b.runsConceded }])
+    );
+    assert.ok(midLegalBalls >= 12, 'Expected multiple manually played overs before mid-match auto-request');
+    defaultRoom.handleMessage(makeSender(batUid), { type: 'AUTO_PLAY_MATCH', matchId: m1Id });
+    assert.equal(defaultRoom.state.activeMatches![m1Id].autoPlayVotes.length, 1);
+    assert.equal(defaultRoom.state.activeMatches![m1Id].innings1!.legalBalls, midLegalBalls);
+    defaultRoom.handleMessage(makeSender(bowlUid), { type: 'AUTO_PLAY_MATCH', matchId: m1Id });
+    const midAutoDone = spectatorConn.messages.find(
+      (m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m1Id && m.autoPlayed
+    ) as any;
+    assert.ok(midAutoDone, 'Mutual agreement mid-match must auto-complete remaining state immediately');
+    const finalM1Fx = defaultRoom.state.tournament!.fixtures.find((f) => f.matchId === m1Id)!;
+    assert.ok(finalM1Fx.scorecard?.innings1 && finalM1Fx.scorecard?.innings2);
+    assert.ok(finalM1Fx.scorecard.innings1.runs >= midRuns);
+    assert.ok(finalM1Fx.scorecard.innings1.wickets >= midWickets);
+    assert.ok(finalM1Fx.scorecard.innings1.legalBalls >= midLegalBalls);
+    for (const [bId, prevStat] of Object.entries(midBowlerTotals)) {
+      const finB = finalM1Fx.scorecard.innings1.bowlers[bId];
+      assert.ok(finB && finB.legalBalls >= prevStat.legalBalls && finB.runsConceded >= prevStat.runsConceded);
+    }
 
     // Host alone CAN auto-play an active match when one captain disconnects
     const m3Id = activeIds[2];
@@ -1448,10 +1517,10 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     fastTrnRoom.handleMessage(makeSender('h1'), { type: 'START_TOURNAMENT' });
     assert.ok(fastSpec.messages.slice(replayFromIdx).some((m) => m.type === 'TOURNAMENT_STARTED'));
 
-    // Wait for XI prep timeout -> Match starts -> wait for multiple over timeouts
-    await new Promise((r) => setTimeout(r, 250));
+    // Wait for XI prep timeout -> Toss timeout -> Match starts -> wait for multiple over timeouts
+    await new Promise((r) => setTimeout(r, 320));
     const fm1 = fastSpec.messages.find((m) => m.type === 'MATCH_STARTED') as any;
-    assert.ok(fm1, 'XI prep timer expiration should auto-pick optimal XIs and start match');
+    assert.ok(fm1, 'XI prep + toss timer expiration should auto-pick optimal XIs/toss and start match');
     const overDeltas = fastSpec.messages.filter((m) => m.type === 'MATCH_OVER_RESULT');
     assert.ok(overDeltas.length >= 2, 'Over lock timer expiration should simulate overs with AI defaults');
 
@@ -1535,14 +1604,19 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
     revRoom.handleMessage(makeSender('u1'), { type: 'SUBMIT_MATCH_XI', matchId: fx.matchId, turnId: 0, playerIds: xiA.map((p) => p.id) });
     revRoom.handleMessage(makeSender('u2'), { type: 'SUBMIT_MATCH_XI', matchId: fx.matchId, turnId: 0, playerIds: xiB.map((p) => p.id) });
 
+    const revToss = revRoom.state.activeMatches![fx.matchId];
+    assert.equal(revToss.turnState, 'TOSS');
+    const revTossUid = revToss.tossWinnerCode === 'CSK' ? 'u1' : 'u2';
+    revRoom.handleMessage(makeSender(revTossUid), { type: 'SUBMIT_TOSS_DECISION', matchId: fx.matchId, turnId: 1, decision: 'BAT' });
+
     const active = revRoom.state.activeMatches![fx.matchId];
     const batUid = active.battingFirstCode === 'CSK' ? 'u1' : 'u2';
     const bowlUid = active.bowlingFirstCode === 'CSK' ? 'u1' : 'u2';
     const bowlXi = active.bowlingFirstCode === 'CSK' ? xiA : xiB;
 
     const beforeResolve = Date.now();
-    revRoom.handleMessage(makeSender(batUid), { type: 'SUBMIT_BATTING_TACTIC', matchId: fx.matchId, turnId: 1, tactic: 'Drive' });
-    revRoom.handleMessage(makeSender(bowlUid), { type: 'SUBMIT_BOWLING_PLAN', matchId: fx.matchId, turnId: 1, bowlerId: bowlXi[6].id, placement: 'Balanced' });
+    revRoom.handleMessage(makeSender(batUid), { type: 'SUBMIT_BATTING_TACTIC', matchId: fx.matchId, turnId: 2, tactic: 'Drive' });
+    revRoom.handleMessage(makeSender(bowlUid), { type: 'SUBMIT_BOWLING_PLAN', matchId: fx.matchId, turnId: 2, bowlerId: bowlXi[6].id, placement: 'Balanced' });
 
     const overRes = rc1.messages.find((m) => m.type === 'MATCH_OVER_RESULT' && m.matchId === fx.matchId) as any;
     assert.ok(overRes);
@@ -1663,11 +1737,16 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
         }
       };
 
-      // Submit XI for both teams in Match 1 over WS
+      // Submit XI for both teams in Match 1 over WS -> completes TOSS ready -> toss winner picks BAT
       const capA = users.find((u) => u.teamCode === m1.teamACode)!;
       const capB = users.find((u) => u.teamCode === m1.teamBCode)!;
       capA.ws!.send({ type: 'SUBMIT_MATCH_XI', matchId: m1.matchId, turnId: 0, playerIds: squads[capA.teamCode].map((p) => p.id) });
       capB.ws!.send({ type: 'SUBMIT_MATCH_XI', matchId: m1.matchId, turnId: 0, playerIds: squads[capB.teamCode].map((p) => p.id) });
+      const tossEvtA = await expectMsg(capA.ws!, (m) => m.type === 'MATCH_TOSS_READY' && m.matchId === m1.matchId, 'MATCH_TOSS_READY_A');
+      await expectMsg(capB.ws!, (m) => m.type === 'MATCH_TOSS_READY' && m.matchId === m1.matchId, 'MATCH_TOSS_READY_B');
+      const tossCap = tossEvtA.match.tossWinnerCode === capA.teamCode ? capA : capB;
+      tossCap.ws!.send({ type: 'SUBMIT_TOSS_DECISION', matchId: m1.matchId, turnId: 1, decision: 'BAT' });
+
       await expectMsg(capA.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_A');
       await expectMsg(capB.ws!, (m) => m.type === 'MATCH_STARTED' && m.matchId === m1.matchId, 'MATCH_STARTED_B');
       syncCaptain(capA);
@@ -1685,8 +1764,8 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       let safety = 0;
 
       while (capA.state!.activeMatches?.[m1.matchId] && safety++ < 200) {
-        // Stay comfortably below dev-server's 30-msgs / 2s WS rate limiter across 40+ turns
-        await new Promise((r) => setTimeout(r, 75));
+        // Stay comfortably below dev-server's 30-msgs / 2s WS rate limiter across 40+ turns (including rejection probes & toss)
+        await new Promise((r) => setTimeout(r, 90));
         const liveMatch = capA.state!.activeMatches![m1.matchId];
         const inn =
           liveMatch.phase === 'SUPER_OVER_SECOND'
@@ -1723,6 +1802,13 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
               'Client recentBalls must preserve pre-wicket deliveries in the same over'
             );
             assert.equal(capA.state!.activeMatches![m1.matchId].revealBallCount, nextRes.balls.length);
+          }
+          if (nextRes.phase === 'COMPLETED') {
+            const doneA = await expectMsg(capA.ws!, (m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m1.matchId, 'MATCH_DONE_A');
+            await expectMsg(capB.ws!, (m) => m.type === 'TOURNAMENT_MATCH_COMPLETED' && m.matchId === m1.matchId, 'MATCH_DONE_B');
+            capA.state = applyRoomServerEvent(capA.state!, doneA);
+            capB.state = applyRoomServerEvent(capB.state!, doneA);
+            break;
           }
           continue;
         }
@@ -1856,6 +1942,8 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       assert.equal(testedOver4Reject, true, 'Should have verified WS rejection of >4 overs');
       const m1Fixture = capA.state!.tournament!.fixtures.find((f) => f.matchId === m1.matchId)!;
       assert.equal(m1Fixture.status, 'COMPLETED');
+      assert.ok(m1Fixture.scorecard?.innings1 && m1Fixture.scorecard?.innings2, 'Completed fixture must preserve full scorecard');
+      assert.ok(m1Fixture.scorecard?.tossWinnerCode, 'Completed fixture scorecard must record toss winner');
 
       // Complete all remaining tournament matches (league + playoffs + final) through real WS auto-play votes & verify progression!
       let roundGuard = 0;
@@ -1892,5 +1980,67 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
       httpServer.closeAllConnections?.();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
+  });
+
+  test('unsold re-entry voting runs at end of sets when teams have squad gap, re-queues on YES and closes on NO', async () => {
+    const room = manager.createRoom(
+      'u1',
+      'XI-UNSOLDV',
+      { startingPurseCr: 100, minSquadSize: 2, maxSquadSize: 3, maxOverseas: 2, bidTimerSeconds: 15 },
+      { celebrationDelayMs: 0, revealDelayMs: 0, setVotingDurationSec: 5, setVotingResolveDelayMs: 0 }
+    );
+    const c1 = connectUser(room, 'u1', 'User1');
+    const c2 = connectUser(room, 'u2', 'User2');
+    room.handleMessage(makeSender('u1'), { type: 'CLAIM_TEAM', teamCode: 'CSK' });
+    room.handleMessage(makeSender('u2'), { type: 'CLAIM_TEAM', teamCode: 'MI' });
+    room.handleMessage(makeSender('u1'), { type: 'START_AUCTION' });
+
+    const lots = (room as any).auctionLots as any[];
+    assert.ok(lots.length > 3);
+    // Simulate earlier UNSOLD players in soldLog & one team under maxSquadSize (1 < 3)
+    const pUnsold1 = lots[0];
+    const pUnsold2 = lots[1];
+    room.state.soldLog.push(
+      { player: pUnsold1, teamCode: null, priceLakhs: pUnsold1.auction.basePriceLakhs, status: 'UNSOLD' },
+      { player: pUnsold2, teamCode: null, priceLakhs: pUnsold2.auction.basePriceLakhs, status: 'UNSOLD' }
+    );
+    room.state.teamRosters.CSK.players = [{ player: lots[2], priceLakhs: 50 }];
+    room.state.teamRosters.MI.players = [{ player: lots[3], priceLakhs: 50 }];
+
+    // Jump straight to the final lot in queue and pass it UNSOLD
+    (room as any).startLot(lots.length - 1);
+    room.handleMessage(makeSender('u1'), { type: 'VOTE_SKIP' });
+    room.handleMessage(makeSender('u2'), { type: 'VOTE_SKIP' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.ok(room.state.unsoldVotingState, 'Unsold re-entry voting state should open');
+    assert.equal(room.state.unsoldVotingState!.status, 'VOTING');
+    assert.equal(room.state.unsoldVotingState!.unsoldCount, 3);
+    assert.equal(room.state.unsoldVotingState!.underfilledTeams.length, 2);
+
+    // Majority votes YES -> re-auctions the 3 unsold lots!
+    room.handleMessage(makeSender('u1'), { type: 'VOTE_UNSOLD_REDO', choice: 'YES' });
+    room.handleMessage(makeSender('u2'), { type: 'VOTE_UNSOLD_REDO', choice: 'YES' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(room.state.phase, 'AUCTION');
+    assert.equal(room.state.unsoldVotingState, null);
+    assert.equal(room.state.currentLot?.player.id, pUnsold1.id, 'First unsold player should start immediately in re-entry pass');
+    assert.equal(c1.messages.some((m) => m.type === 'UNSOLD_VOTING_STATE'), true);
+
+    // Skip remaining 3 unsold lots (awaiting async lot transition between each) -> vote opens again -> vote NO to end cleanly!
+    for (let k = 0; k < 3; k++) {
+      room.handleMessage(makeSender('u1'), { type: 'VOTE_SKIP' });
+      room.handleMessage(makeSender('u2'), { type: 'VOTE_SKIP' });
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    assert.equal(room.state.unsoldVotingState?.status, 'VOTING');
+    room.handleMessage(makeSender('u1'), { type: 'VOTE_UNSOLD_REDO', choice: 'NO' });
+    room.handleMessage(makeSender('u2'), { type: 'VOTE_UNSOLD_REDO', choice: 'NO' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(room.state.phase, 'COMPLETED', 'Voting NO must finalize the auction');
+    assert.equal(c2.messages.some((m) => m.type === 'AUCTION_COMPLETED'), true);
   });
 });

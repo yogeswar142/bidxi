@@ -7,9 +7,11 @@ import {
   CANONICAL_PLAYERS,
   MatchPublicState,
   MatchSimState,
+  MatchTossDecision,
   MatchTurnState,
   Participant,
   ParticipantRole,
+  PitchType,
   Player,
   RoomPhase,
   RoomState,
@@ -20,6 +22,7 @@ import {
   TeamXIWarning,
   TournamentFixtureRound,
   TournamentState,
+  UnsoldVotingState,
 } from '@ipl-mock-auction/shared';
 
 const PLAYER_BY_ID = new Map<string, Player>(CANONICAL_PLAYERS.map((p) => [p.id, p]));
@@ -81,6 +84,10 @@ export interface CompactActiveMatchPersistence {
   turnEndsAt: number | null;
   pausedRemainingMs: number | null;
   submittedXIs: Record<string, string[]>;
+  pitch?: PitchType | null;
+  dewSecondInnings?: boolean;
+  tossWinnerCode?: string | null;
+  tossDecision?: MatchTossDecision | null;
   battingLock: { turnId: number; tactic: BattingTactic; nextBatterId?: string } | null;
   bowlingLock: { turnId: number; bowlerId: string; placement: BowlingPlacement } | null;
   autoPlayVotes: string[];
@@ -97,6 +104,7 @@ export interface CompactAuctionSnapshot {
   upcomingSets: string[] | null;
   remainingSetCounts: Record<string, number> | null;
   setVotingState: SetVotingState | null;
+  unsoldVotingState?: UnsoldVotingState | null;
   currentLot: {
     playerId: string;
     lotNumber: number;
@@ -251,6 +259,7 @@ export function serializeRoomStateToDocument(params: {
       upcomingSets: state.upcomingSets ?? null,
       remainingSetCounts: state.remainingSetCounts ?? null,
       setVotingState: state.setVotingState ?? null,
+      ...(state.unsoldVotingState !== undefined ? { unsoldVotingState: state.unsoldVotingState } : {}),
       currentLot,
       ...(state.phase === 'AUCTION' && remainingLotIds ? { remainingLotIds } : {}),
       teamRosters,
@@ -387,10 +396,12 @@ export function deserializeDocumentToRoomState(doc: RoomDocument): RoomState {
         teamBCode: persisted.teamBCode,
         turnId: persisted.turnId,
         turnState: persisted.turnState,
-        phase: sim ? sim.phase : 'XI_PREP',
+        phase: sim ? sim.phase : persisted.turnState === 'TOSS' ? 'TOSS' : 'XI_PREP',
         isPlayoff: persisted.isPlayoff,
-        pitch: sim ? sim.pitch : null,
-        dewSecondInnings: sim ? sim.dewSecondInnings : false,
+        pitch: sim ? sim.pitch : persisted.pitch ?? null,
+        dewSecondInnings: sim ? sim.dewSecondInnings : Boolean(persisted.dewSecondInnings),
+        tossWinnerCode: persisted.tossWinnerCode ?? null,
+        tossDecision: persisted.tossDecision ?? null,
         battingFirstCode: sim ? sim.battingFirstCode : null,
         bowlingFirstCode: sim ? sim.bowlingFirstCode : null,
         xiPrepEndsAt: null,
@@ -432,6 +443,7 @@ export function deserializeDocumentToRoomState(doc: RoomDocument): RoomState {
     pausedRemainingMs: pausedMs,
     lastTimerConfigUpdatedAt: doc.snapshot.lastTimerConfigUpdatedAt ?? null,
     setVotingState: doc.snapshot.setVotingState ?? null,
+    ...(doc.snapshot.unsoldVotingState !== undefined ? { unsoldVotingState: doc.snapshot.unsoldVotingState } : {}),
     queuedNextSet: doc.snapshot.queuedNextSet ?? null,
     upcomingSets: doc.snapshot.upcomingSets ?? undefined,
     remainingSetCounts: doc.snapshot.remainingSetCounts ?? undefined,

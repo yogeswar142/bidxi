@@ -159,6 +159,9 @@ export const BroadcastScoreBug: React.FC<BroadcastScoreBugProps> = ({
                 <span className={styles.bugCondTag}>
                   {formatPitchLabel(match.pitch)}
                   {match.dewSecondInnings && innings.inningsNumber === 2 ? ' · DEW' : ''}
+                  {dispLegalBalls === 0 && match.tossWinnerCode && match.tossDecision
+                    ? ` · ${match.tossWinnerCode} ${match.tossDecision}`
+                    : ''}
                 </span>
                 <span className={`${styles.bugCrr} tabular-nums`}>CRR {runRate}</span>
               </div>

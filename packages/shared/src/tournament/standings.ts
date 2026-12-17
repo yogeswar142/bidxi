@@ -1,6 +1,7 @@
 import { InningsState, MatchSimState } from '../simulation/types';
 import {
   InningsScoreSummary,
+  MatchScorecardSnapshot,
   TournamentFixture,
   TournamentFixtureResult,
   TournamentStanding,
@@ -48,6 +49,37 @@ export function extractMatchFixtureResult(sim: MatchSimState): TournamentFixture
     playerOfMatchName: sim.result.playerOfMatchName,
     teamAScore: summarizeInnings(innA),
     teamBScore: summarizeInnings(innB),
+  };
+}
+
+export function extractMatchScorecardSnapshot(
+  sim: MatchSimState,
+  toss?: { tossWinnerCode?: string | null; tossDecision?: 'BAT' | 'BOWL' | null }
+): MatchScorecardSnapshot {
+  if (sim.phase !== 'COMPLETED' || !sim.innings2) {
+    throw new Error(`Match ${sim.matchId} is not completed cleanly.`);
+  }
+  const cloneInnings = (inn: InningsState): InningsState => ({
+    ...inn,
+    extras: { ...inn.extras },
+    batters: { ...inn.batters },
+    bowlers: { ...inn.bowlers },
+    unusedBatterIds: [...inn.unusedBatterIds],
+  });
+
+  return {
+    pitch: sim.pitch,
+    dewSecondInnings: sim.dewSecondInnings,
+    tossWinnerCode: toss?.tossWinnerCode ?? null,
+    tossDecision: toss?.tossDecision ?? null,
+    battingFirstCode: sim.battingFirstCode,
+    bowlingFirstCode: sim.bowlingFirstCode,
+    innings1: cloneInnings(sim.innings1),
+    innings2: cloneInnings(sim.innings2),
+    superOverCount: sim.superOverCount,
+    superOver1: sim.superOver1 ? cloneInnings(sim.superOver1) : null,
+    superOver2: sim.superOver2 ? cloneInnings(sim.superOver2) : null,
+    overSummaries: [...sim.overSummaries],
   };
 }
 

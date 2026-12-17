@@ -20,6 +20,7 @@ export type ValidationResult<T> =
 const VALID_TEAM_SET = new Set<string>(IPL_TEAM_CODES);
 const VALID_BATTING_TACTICS = new Set<string>(BATTING_TACTICS);
 const VALID_BOWLING_PLACEMENTS = new Set<string>(BOWLING_PLACEMENTS);
+const VALID_TOSS_DECISIONS = new Set<string>(['BAT', 'BOWL']);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -246,6 +247,13 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
       return { ok: true, data: { type: parsed.type, setCode: parsed.setCode } };
     }
 
+    case 'VOTE_UNSOLD_REDO': {
+      if (parsed.choice !== 'YES' && parsed.choice !== 'NO') {
+        return { ok: false, code: 'INVALID_VOTE_CHOICE', error: 'choice must be YES or NO' };
+      }
+      return { ok: true, data: { type: 'VOTE_UNSOLD_REDO', choice: parsed.choice } };
+    }
+
     case 'UPDATE_CONFIG': {
       const cfg = validatePartialConfig(parsed.config);
       if (!cfg.ok) return cfg;
@@ -273,6 +281,27 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
           matchId: parsed.matchId.trim(),
           turnId: parsed.turnId,
           playerIds: parsed.playerIds.map((id) => id.trim()),
+        },
+      };
+    }
+
+    case 'SUBMIT_TOSS_DECISION': {
+      if (typeof parsed.matchId !== 'string' || !parsed.matchId.trim() || parsed.matchId.length > 128) {
+        return { ok: false, code: 'INVALID_MATCH_ID', error: 'Invalid matchId' };
+      }
+      if (typeof parsed.turnId !== 'number' || !Number.isSafeInteger(parsed.turnId) || parsed.turnId < 0) {
+        return { ok: false, code: 'INVALID_TURN_ID', error: 'turnId must be a non-negative integer' };
+      }
+      if (typeof parsed.decision !== 'string' || !VALID_TOSS_DECISIONS.has(parsed.decision)) {
+        return { ok: false, code: 'INVALID_TOSS_DECISION', error: 'decision must be BAT or BOWL' };
+      }
+      return {
+        ok: true,
+        data: {
+          type: 'SUBMIT_TOSS_DECISION',
+          matchId: parsed.matchId.trim(),
+          turnId: parsed.turnId,
+          decision: parsed.decision as 'BAT' | 'BOWL',
         },
       };
     }
