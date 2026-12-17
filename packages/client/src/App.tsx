@@ -640,20 +640,22 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <Header
-        user={user}
-        isRunningInDiscord={isRunningInDiscord}
-        channelName={channelName}
-        activeScreen={activeScreen}
-        onScreenChange={handleScreenChange}
-        isPracticeAuction={isPracticeMode}
-        onLeaveAuction={handleLeaveAuction}
-        isHost={isHost}
-        roomPhase={effectiveRoomState?.phase}
-        hasTournament={Boolean(effectiveRoomState?.tournament)}
-        isPastRoom={isPastRoom}
-        onOpenHostSettings={() => setShowHostSettingsModal(true)}
-      />
+      {activeScreen !== 'TOURNAMENT' && (
+        <Header
+          user={user}
+          isRunningInDiscord={isRunningInDiscord}
+          channelName={channelName}
+          activeScreen={activeScreen}
+          onScreenChange={handleScreenChange}
+          isPracticeAuction={isPracticeMode}
+          onLeaveAuction={handleLeaveAuction}
+          isHost={isHost}
+          roomPhase={effectiveRoomState?.phase}
+          hasTournament={Boolean(effectiveRoomState?.tournament)}
+          isPastRoom={isPastRoom}
+          onOpenHostSettings={() => setShowHostSettingsModal(true)}
+        />
+      )}
 
       <HostSettingsModal
         isOpen={showHostSettingsModal}
@@ -782,6 +784,10 @@ export const App: React.FC = () => {
             wsConnected={isPastRoom ? false : wsConnected}
             serverError={serverError}
             onClearServerError={() => setServerError(null)}
+            onOpenSquadPitch={() => {
+              setSquadReturnScreen('TOURNAMENT');
+              setActiveScreen('SQUAD_PITCH');
+            }}
             onReturnHome={() => {
               saveActiveRoomMarker(null);
               setSelectedPastAuction(null);

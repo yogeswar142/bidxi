@@ -8,6 +8,8 @@ deploy-env/
 .wrangler/
 .vercel/
 screenshots/
+screenshot/
+.impeccable/
 coverage/
 *.log
 .DS_Store
