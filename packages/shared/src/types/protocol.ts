@@ -287,6 +287,7 @@ export type ClientMessage =
   | { type: 'RESET_AUCTION' }
   | { type: 'VOTE_NEXT_SET'; setCode: string }
   | { type: 'VOTE_UNSOLD_REDO'; choice: 'YES' | 'NO' }
+  | { type: 'TRIGGER_UNSOLD_VOTING' }
   | { type: 'SELECT_NEXT_SET'; setCode: string }
   | { type: 'UPDATE_CONFIG'; config: Partial<AuctionConfig> }
   | { type: 'END_AUCTION' }

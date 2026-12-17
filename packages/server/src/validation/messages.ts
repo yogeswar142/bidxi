@@ -254,6 +254,10 @@ export function parseAndValidateClientMessage(raw: string | Buffer): ValidationR
       return { ok: true, data: { type: 'VOTE_UNSOLD_REDO', choice: parsed.choice } };
     }
 
+    case 'TRIGGER_UNSOLD_VOTING': {
+      return { ok: true, data: { type: 'TRIGGER_UNSOLD_VOTING' } };
+    }
+
     case 'UPDATE_CONFIG': {
       const cfg = validatePartialConfig(parsed.config);
       if (!cfg.ok) return cfg;

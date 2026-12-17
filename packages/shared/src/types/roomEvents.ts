@@ -274,6 +274,18 @@ export function applyRoomServerEvent(prev: RoomState | null, msg: ServerMessage)
 
     case 'UNSOLD_VOTING_STATE': {
       if (!prev) return prev;
+      if (msg.unsoldVotingState && prev.phase === 'COMPLETED') {
+        return {
+          ...prev,
+          phase: 'AUCTION',
+          isPaused: false,
+          restoredPauseNotice: false,
+          pausedRemainingMs: null,
+          teamRatings: undefined,
+          tournamentEligibility: undefined,
+          unsoldVotingState: msg.unsoldVotingState,
+        };
+      }
       return {
         ...prev,
         unsoldVotingState: msg.unsoldVotingState,

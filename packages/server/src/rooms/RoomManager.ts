@@ -154,6 +154,7 @@ export class MemoryRoom {
   private actedInCurrentLot: Set<string> = new Set();
   private lotStartedAt: number = Date.now();
   private pausedRevealRemainingMs: number | null = null;
+  private unsoldInsertIndex: number | null = null;
   private auctionLots: Player[] = [];
   private options: Required<RoomLifecycleOptions>;
   private isDisposed = false;
@@ -944,7 +945,12 @@ export class MemoryRoom {
         } else if (this.lotTransitionTimeout) {
           clearTimeout(this.lotTransitionTimeout);
           this.lotTransitionTimeout = null;
-          this.startLot(this.state.currentLotIndex + 1);
+          const nextIdx = this.state.currentLotIndex + 1;
+          if (nextIdx >= this.auctionLots.length) {
+            this.proceedToEndOrUnsoldVoting(nextIdx);
+          } else {
+            this.startLot(nextIdx);
+          }
         }
         break;
       }
@@ -966,6 +972,11 @@ export class MemoryRoom {
 
       case 'VOTE_UNSOLD_REDO': {
         this.handleVoteUnsoldRedo(userId, msg.choice);
+        break;
+      }
+
+      case 'TRIGGER_UNSOLD_VOTING': {
+        this.handleTriggerUnsoldVoting(userId);
         break;
       }
 
@@ -1265,6 +1276,7 @@ export class MemoryRoom {
     this.state.pausedRemainingMs = null;
     this.pausedRevealRemainingMs = null;
     this.finishedAt = null;
+    this.unsoldInsertIndex = null;
     this.state.lastTimerConfigUpdatedAt = null;
     this.state.currentLotIndex = 0;
     this.state.currentLot = undefined;
@@ -1378,7 +1390,7 @@ export class MemoryRoom {
     }
 
     if (index >= this.auctionLots.length) {
-      this.endAuction();
+      this.proceedToEndOrUnsoldVoting(index);
       return;
     }
 
@@ -1857,25 +1869,10 @@ export class MemoryRoom {
     }
 
     if (this.state.currentLotIndex + 1 >= this.auctionLots.length) {
-      const underfilledTeams = claimedTeams
-        .map((teamCode) => ({
-          teamCode,
-          count: this.state.teamRosters[teamCode]?.players.length ?? 0,
-          maxSquadSize: targetSize,
-        }))
-        .filter((t) => t.count < targetSize);
-      const unsoldPool = this.getEligibleUnsoldPlayers();
-
-      if (underfilledTeams.length > 0 && unsoldPool.length > 0) {
-        const nextIdx = this.state.currentLotIndex + 1;
-        this.lotTransitionTimeout = setTimeout(() => {
-          this.startUnsoldVoting(unsoldPool.length, underfilledTeams, nextIdx);
-        }, celebrationMs);
-      } else {
-        this.lotTransitionTimeout = setTimeout(() => {
-          this.endAuction();
-        }, celebrationMs);
-      }
+      const nextIdx = this.state.currentLotIndex + 1;
+      this.lotTransitionTimeout = setTimeout(() => {
+        this.proceedToEndOrUnsoldVoting(nextIdx);
+      }, celebrationMs);
       return;
     }
 
@@ -2090,18 +2087,108 @@ export class MemoryRoom {
     return unsold;
   }
 
+  private getUnderfilledTeams() {
+    const claimedTeams = Object.keys(this.state.teamAssignments);
+    const targetSize = this.state.config.maxSquadSize || this.state.config.minSquadSize || 25;
+    return claimedTeams
+      .map((teamCode) => ({
+        teamCode,
+        count: this.state.teamRosters[teamCode]?.players.length ?? 0,
+        maxSquadSize: targetSize,
+      }))
+      .filter((t) => t.count < targetSize);
+  }
+
+  private proceedToEndOrUnsoldVoting(nextLotIndex: number) {
+    if (this.state.phase !== 'AUCTION') return;
+    const underfilledTeams = this.getUnderfilledTeams();
+    const unsoldPool = this.getEligibleUnsoldPlayers();
+    if (underfilledTeams.length > 0 && unsoldPool.length > 0) {
+      this.startUnsoldVoting(unsoldPool.length, underfilledTeams, nextLotIndex);
+    } else {
+      this.endAuction();
+    }
+  }
+
+  private handleTriggerUnsoldVoting(userId: string) {
+    if (!this.requireHost(userId, 'open unsold player voting')) return;
+    if (this.state.tournament || this.state.phase === 'TOURNAMENT' || this.state.phase === 'LOBBY') {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'INVALID_PHASE',
+        message: 'Unsold player voting is only available during or right after the auction (before tournament starts).',
+      });
+      return;
+    }
+    if (this.state.unsoldVotingState || this.state.setVotingState) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'VOTING_IN_PROGRESS',
+        message: 'A vote is already open right now.',
+      });
+      return;
+    }
+
+    const underfilledTeams = this.getUnderfilledTeams();
+    const unsoldPool = this.getEligibleUnsoldPlayers();
+    if (underfilledTeams.length === 0) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NO_UNSOLD_ELIGIBLE',
+        message: 'All claimed teams have already filled their maximum squad slots.',
+      });
+      return;
+    }
+    if (unsoldPool.length === 0) {
+      this.sendToUser(userId, {
+        type: 'ERROR',
+        code: 'NO_UNSOLD_ELIGIBLE',
+        message: 'There are no unsold players available to re-auction.',
+      });
+      return;
+    }
+
+    const wasCompleted = this.state.phase === 'COMPLETED';
+    const insertIdx = wasCompleted
+      ? this.auctionLots.length
+      : this.state.currentLot?.status === 'BIDDING'
+      ? this.state.currentLotIndex
+      : this.state.currentLotIndex + 1;
+
+    this.clearAllTimers();
+    this.finishedAt = null;
+    this.state.phase = 'AUCTION';
+    this.state.isPaused = false;
+    this.state.restoredPauseNotice = false;
+    this.state.pausedRemainingMs = null;
+    this.pausedRevealRemainingMs = null;
+    if (wasCompleted) {
+      this.state.teamRatings = undefined;
+      this.state.tournamentEligibility = undefined;
+      this.state.currentLot = undefined;
+      this.state.currentLotIndex = insertIdx;
+    }
+    this.startUnsoldVoting(unsoldPool.length, underfilledTeams, insertIdx, true);
+  }
+
   private startUnsoldVoting(
     unsoldCount: number,
     underfilledTeams: Array<{ teamCode: string; count: number; maxSquadSize: number }>,
-    nextLotIndex: number
+    nextLotIndex: number,
+    emitSnapshot = false
   ) {
     if (this.state.phase !== 'AUCTION') return;
     this.clearLotExpiryTimer();
     this.clearUnsoldVotingTimer();
+    this.unsoldInsertIndex = nextLotIndex;
 
-    const votingEndsAt = Date.now() + this.options.setVotingDurationSec * 1000;
+    const voteDurationSec =
+      this.options.setVotingDurationSec >= 10
+        ? Math.max(30, this.options.setVotingDurationSec)
+        : this.options.setVotingDurationSec;
+    const votingEndsAt = Date.now() + voteDurationSec * 1000;
     this.state.unsoldVotingState = {
-      timerRemaining: this.options.setVotingDurationSec,
+      timerRemaining: voteDurationSec,
       votingEndsAt,
       unsoldCount,
       underfilledTeams,
@@ -2111,10 +2198,14 @@ export class MemoryRoom {
       status: 'VOTING',
     };
 
-    this.broadcast({
-      type: 'UNSOLD_VOTING_STATE',
-      unsoldVotingState: this.state.unsoldVotingState,
-    });
+    if (emitSnapshot) {
+      this.broadcastStateSnapshot();
+    } else {
+      this.broadcast({
+        type: 'UNSOLD_VOTING_STATE',
+        unsoldVotingState: this.state.unsoldVotingState,
+      });
+    }
 
     const delayMs = Math.max(0, votingEndsAt - Date.now());
     this.unsoldVotingExpiryTimeout = setTimeout(() => {
@@ -2128,7 +2219,7 @@ export class MemoryRoom {
         return;
       }
       this.state.unsoldVotingState.timerRemaining = 0;
-      this.resolveUnsoldVoting(nextLotIndex);
+      this.resolveUnsoldVoting(this.unsoldInsertIndex ?? nextLotIndex);
     }, delayMs);
   }
 
@@ -2169,13 +2260,15 @@ export class MemoryRoom {
     const pool = this.getActiveSkipVoterPool();
     if (pool.length > 0 && pool.every((p) => this.state.unsoldVotingState!.votes[p.userId])) {
       this.clearUnsoldVotingTimer();
-      this.resolveUnsoldVoting(this.state.currentLotIndex + 1);
+      this.resolveUnsoldVoting(this.unsoldInsertIndex ?? this.state.currentLotIndex + 1);
     }
   }
 
   private resolveUnsoldVoting(nextLotIndex: number) {
     if (!this.state.unsoldVotingState || this.state.phase !== 'AUCTION') return;
 
+    const insertIdx = this.unsoldInsertIndex ?? nextLotIndex;
+    this.unsoldInsertIndex = null;
     const { votes } = this.state.unsoldVotingState;
     const pool = this.getActiveSkipVoterPool();
     const totalVoters = Math.max(1, pool.length);
@@ -2200,9 +2293,13 @@ export class MemoryRoom {
       this.state.soldLog = this.state.soldLog.filter(
         (entry) => entry.status === 'SOLD' || !reenteringIds.has(entry.player.id)
       );
-      this.auctionLots = [...this.auctionLots, ...unsoldPlayers];
-      this.state.upcomingPlayerIds = this.auctionLots.slice(nextLotIndex).map((p) => p.id);
-      this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, nextLotIndex);
+      this.auctionLots = [
+        ...this.auctionLots.slice(0, insertIdx),
+        ...unsoldPlayers,
+        ...this.auctionLots.slice(insertIdx),
+      ];
+      this.state.upcomingPlayerIds = this.auctionLots.slice(insertIdx).map((p) => p.id);
+      this.state.remainingSetCounts = computeRemainingSetCounts(this.auctionLots, insertIdx);
     }
 
     this.broadcast({
@@ -2222,7 +2319,9 @@ export class MemoryRoom {
         unsoldVotingState: null,
       });
       if (approved) {
-        this.startLot(nextLotIndex);
+        this.startLot(insertIdx);
+      } else if (insertIdx < this.auctionLots.length) {
+        this.startLot(insertIdx);
       } else {
         this.endAuction();
       }

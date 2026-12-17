@@ -2042,5 +2042,17 @@ describe('Phase 2: Server Authority, Permissions & Bidding Rules', () => {
 
     assert.equal(room.state.phase, 'COMPLETED', 'Voting NO must finalize the auction');
     assert.equal(c2.messages.some((m) => m.type === 'AUCTION_COMPLETED'), true);
+
+    // Non-host cannot re-open unsold voting; Host CAN re-open from Completed screen before tournament
+    room.handleMessage(makeSender('u2'), { type: 'TRIGGER_UNSOLD_VOTING' });
+    assert.equal(lastError(c2)?.code, 'HOST_ONLY');
+    room.handleMessage(makeSender('u1'), { type: 'TRIGGER_UNSOLD_VOTING' });
+    assert.equal(room.state.phase, 'AUCTION');
+    assert.equal(room.state.unsoldVotingState?.status, 'VOTING');
+    assert.equal(room.state.unsoldVotingState?.unsoldCount, 3);
+    room.handleMessage(makeSender('u1'), { type: 'VOTE_UNSOLD_REDO', choice: 'YES' });
+    room.handleMessage(makeSender('u2'), { type: 'VOTE_UNSOLD_REDO', choice: 'YES' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(room.state.currentLot?.player.id, pUnsold1.id);
   });
 });

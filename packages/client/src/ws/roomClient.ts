@@ -236,6 +236,10 @@ export class RoomClient {
     this.send({ type: 'VOTE_UNSOLD_REDO', choice });
   }
 
+  public triggerUnsoldVoting() {
+    this.send({ type: 'TRIGGER_UNSOLD_VOTING' });
+  }
+
   public selectNextSet(setCode: string) {
     this.send({ type: 'SELECT_NEXT_SET', setCode });
   }

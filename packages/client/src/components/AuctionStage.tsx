@@ -672,8 +672,48 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
         isSpectator ||
         Boolean(roomState?.isPaused) ||
         Boolean(roomState?.setVotingState) ||
+        Boolean(roomState?.unsoldVotingState) ||
         isSquadFull ||
         isOverseasFull));
+
+  const eligibleUnsoldInfo = useMemo(() => {
+    if (!isMultiplayer || !roomState) {
+      return { unsoldCount: 0, underfilledTeams: [] as Array<{ teamCode: string; count: number; maxSquadSize: number }> };
+    }
+    const ownedIds = new Set<string>();
+    for (const roster of Object.values(roomState.teamRosters || {})) {
+      for (const entry of roster.players || []) {
+        ownedIds.add(entry.player.id);
+      }
+    }
+    const seenUnsold = new Set<string>();
+    for (const entry of roomState.soldLog || []) {
+      if (entry.status === 'UNSOLD' && !ownedIds.has(entry.player.id)) {
+        seenUnsold.add(entry.player.id);
+      }
+    }
+    const targetMax = roomState.config.maxSquadSize || roomState.config.minSquadSize || 25;
+    const underfilledTeams = Object.keys(roomState.teamAssignments || {})
+      .map((teamCode) => ({
+        teamCode,
+        count: roomState.teamRosters?.[teamCode]?.players?.length ?? 0,
+        maxSquadSize: targetMax,
+      }))
+      .filter((t) => t.count < targetMax);
+    return {
+      unsoldCount: seenUnsold.size,
+      underfilledTeams,
+    };
+  }, [isMultiplayer, roomState]);
+
+  const canTriggerUnsoldReEntry = Boolean(
+    isMultiplayer &&
+      !roomState?.tournament &&
+      !roomState?.unsoldVotingState &&
+      !roomState?.setVotingState &&
+      eligibleUnsoldInfo.unsoldCount > 0 &&
+      eligibleUnsoldInfo.underfilledTeams.length > 0
+  );
   const canAffordBidAmount = (targetLakhs: number) =>
     !isMultiplayer ? targetLakhs <= soloPurseLakhs : targetLakhs <= maxAllowedBidInfo.maxAllowedBidLakhs;
 
@@ -723,7 +763,7 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showUpcomingModal]);
 
-  if (!currentPlayer && !isAuctionCompleted) {
+  if (!currentPlayer && !isAuctionCompleted && !roomState?.unsoldVotingState && !roomState?.setVotingState) {
     return <div className={styles.stageContainer}>No players found in auction pool.</div>;
   }
 
@@ -1717,6 +1757,13 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
                 ? 'Are you sure you want to conclude this auction room? The current bidding stage will close, rosters will be locked, and connected Discord managers will receive their squad report in Discord DMs.'
                 : 'Are you sure you want to conclude this auction room? The current bidding stage will close and all final rosters will be locked.'}
             </p>
+            {canTriggerUnsoldReEntry && (
+              <p className={styles.concludedText} style={{ color: 'var(--gold-bright)', marginTop: 0 }}>
+                {eligibleUnsoldInfo.unsoldCount} unsold player(s) are available while{' '}
+                {eligibleUnsoldInfo.underfilledTeams.map((t) => `${t.teamCode} (${t.count}/${t.maxSquadSize})`).join(', ')}{' '}
+                still have open squad space.
+              </p>
+            )}
             <div className={styles.modalActionRow}>
               <button
                 type="button"
@@ -1725,6 +1772,20 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               >
                 CANCEL
               </button>
+              {canTriggerUnsoldReEntry && (
+                <button
+                  type="button"
+                  className={styles.startTournamentBtn}
+                  onClick={() => {
+                    setShowEndConfirm(false);
+                    roomClient?.triggerUnsoldVoting();
+                  }}
+                  disabled={wsConnected === false}
+                >
+                  <IconVote size={14} />
+                  <span>VOTE UNSOLD ({eligibleUnsoldInfo.unsoldCount})</span>
+                </button>
+              )}
               <button
                 type="button"
                 className={styles.modalDangerBtn}
@@ -2103,7 +2164,39 @@ export const AuctionStage: React.FC<AuctionStageProps> = ({
               </div>
             )}
 
+            {canTriggerUnsoldReEntry && (
+              <div className={styles.tournamentGateCard}>
+                <div className={styles.tournamentGateHeader}>
+                  <IconVote size={15} />
+                  <span>UNSOLD POOL AVAILABLE ({eligibleUnsoldInfo.unsoldCount} PLAYERS)</span>
+                </div>
+                <p className={styles.tournamentGateSub}>
+                  Squads with remaining space:{' '}
+                  <strong>
+                    {eligibleUnsoldInfo.underfilledTeams
+                      .map((t) => `${t.teamCode} (${t.count}/${t.maxSquadSize})`)
+                      .join(', ')}
+                  </strong>
+                  . {isHost
+                    ? 'Open the democratic Unsold Re-Entry Vote so managers can bring unsold players back under the hammer.'
+                    : 'The host can open an Unsold Re-Entry Vote before starting the Tournament.'}
+                </p>
+              </div>
+            )}
+
             <div className={styles.modalActionRow}>
+              {canTriggerUnsoldReEntry && isHost && (
+                <button
+                  type="button"
+                  className={styles.viewSquadBtn}
+                  onClick={() => roomClient?.triggerUnsoldVoting()}
+                  disabled={wsConnected === false}
+                  style={{ margin: 0, flex: '1 1 180px', minHeight: '44px', padding: '10px 14px' }}
+                >
+                  <IconReset size={15} />
+                  <span>RE-RUN UNSOLD ({eligibleUnsoldInfo.unsoldCount})</span>
+                </button>
+              )}
               {tournamentEligibility?.eligible && !roomState?.tournament && isHost && onStartTournament && (
                 <button
                   type="button"
